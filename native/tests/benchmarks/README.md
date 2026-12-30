@@ -125,3 +125,32 @@ plain and UTF-8 decoding took about 12% longer than before and stayed faster
 than Go. Encoding repeated and distinct escapes took 53% and 20% longer
 than Go respectively. This change only touched decoding. Timings across
 runs on this shared machine vary substantially.
+
+## Encoding numbers and strings into the record buffer
+
+On 2026-12-30 the same `json.go` comparison on CPU 19 used Go 1.27.4 and
+native ZX before and after direct decimal formatting and string reuse across
+buffer growth. Each executable ran 36 times in all six orders repeated six
+times. These are median milliseconds per 1,000 records, best of five per
+run. The harness compared standard output for all 108 executions. The
+program also checked each decoded field outside the timed section.
+
+| Operation | Input | Go | ZX `e579eb6` | ZX `f1d354f` |
+|---|---|---:|---:|---:|
+| Encode | Plain | 0.0710 | 0.0720 | 0.0630 |
+| Decode | Plain | 0.1300 | 0.0465 | 0.0460 |
+| Dynamic decode | Plain | 0.1275 | 0.0455 | 0.0445 |
+| Encode | UTF-8 | 0.0765 | 0.0770 | 0.0665 |
+| Decode | UTF-8 | 0.1620 | 0.0600 | 0.0595 |
+| Dynamic decode | UTF-8 | 0.1610 | 0.0600 | 0.0600 |
+| Encode | Repeated escapes | 0.0915 | 0.1250 | 0.0685 |
+| Decode | Repeated escapes | 0.2570 | 0.1040 | 0.1040 |
+| Dynamic decode | Repeated escapes | 0.2615 | 0.0970 | 0.1030 |
+| Encode | Distinct escapes | 0.0870 | 0.0920 | 0.0655 |
+| Decode | Distinct escapes | 0.2545 | 0.1000 | 0.1000 |
+| Dynamic decode | Distinct escapes | 0.2550 | 0.1010 | 0.1020 |
+
+Encoding took 12–45% less time than the earlier ZX build. Dynamic decoding
+of repeated escapes took 6% longer. All twelve medians were below Go's in
+this run. The host was shared and the records use a fixed schema, so these
+results apply only to the measured workloads.
