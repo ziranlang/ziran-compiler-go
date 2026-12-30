@@ -75,8 +75,5 @@ func (s *shape) define(out *strings.Builder) {
 		}
 	}
 	out.WriteString("  }\n  go_nil();\n")
-	if s.result != "void" {
-		fmt.Fprintf(out, "  %s none = {0};\n  return none;\n", s.result)
-	}
 	out.WriteString("}\n\n")
 }

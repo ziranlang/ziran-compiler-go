@@ -104,6 +104,10 @@ func (p *program) load(dir string, args []string) error {
 		known[item.ImportPath] = true
 	}
 	extra := []string{}
+	if known["runtime/cgo"] && !known["internal/runtime/sys"] {
+		known["internal/runtime/sys"] = true
+		extra = append(extra, "internal/runtime/sys")
+	}
 	for _, path := range []string{"runtime", "strconv"} {
 		if !known[path] {
 			known[path] = true
@@ -169,6 +173,11 @@ func (p *program) check(path string) (*types.Package, error) {
 	}
 	if item.types != nil {
 		return item.types, nil
+	}
+	// The toolchain defines Incomplete in cgo.go alongside the import C
+	// preamble. Its declaration and the underlying sys marker are pure Go.
+	if item.Standard && path == "runtime/cgo" && !slices.Contains(item.GoFiles, "cgo.go") {
+		item.GoFiles = append(item.GoFiles, "cgo.go")
 	}
 	files := p.replaced(path)
 	edwards := item.Standard && path == "crypto/internal/fips140/edwards25519"
@@ -267,6 +276,11 @@ func (p *program) check(path string) (*types.Package, error) {
 	checked, _ := conf.Check(name, p.fset, sources, item.info)
 	if first != nil {
 		return nil, first
+	}
+	if !item.Standard && p.packages["runtime/cgo"] != nil {
+		if err := checkIncomplete(p.fset, item); err != nil {
+			return nil, err
+		}
 	}
 	item.types = checked
 	p.order = append(p.order, item)

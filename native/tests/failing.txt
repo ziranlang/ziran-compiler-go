@@ -1,6 +1,5 @@
 deferfin.go
 finprofiled.go
-fixedbugs/bug514.go
 fixedbugs/issue15002.go
 fixedbugs/issue15277.go
 fixedbugs/issue15281.go
@@ -12,14 +11,9 @@ fixedbugs/issue30606b.go
 fixedbugs/issue30606.go
 fixedbugs/issue32477.go
 fixedbugs/issue38093.go
-fixedbugs/issue40954.go
-fixedbugs/issue42032.go
-fixedbugs/issue42076.go
 fixedbugs/issue45045.go
 fixedbugs/issue46725.go
-fixedbugs/issue46903.go
 fixedbugs/issue49110.go
-fixedbugs/issue51733.go
 fixedbugs/issue54343.go
 fixedbugs/issue5493.go
 fixedbugs/issue56990.go

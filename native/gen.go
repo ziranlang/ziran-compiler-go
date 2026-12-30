@@ -473,7 +473,7 @@ func (g *gen) functionAt(object *types.Func, with map[*types.TypeParam]types.Typ
 			}
 			head := g.head(made, sig)
 			fmt.Fprintf(&g.prototypes, "%s;\n", head)
-			fmt.Fprintf(&g.code, "%s {\n  %s r = {0};\n  %s(%s);\n  return r;\n}\n\n", head, g.result(sig), given, strings.Join(args, ", "))
+			fmt.Fprintf(&g.code, "%s {\n  %s r = {};\n  %s(%s);\n  return r;\n}\n\n", head, g.result(sig), given, strings.Join(args, ", "))
 		}
 		return name
 	}
@@ -688,7 +688,7 @@ func (f *fn) zeroResult(results *types.Tuple) string {
 	if results.Len() == 1 {
 		return f.g.zero(results.At(0).Type())
 	}
-	return "(" + f.g.c(plain(results)) + "){0}"
+	return "(" + f.g.c(plain(results)) + "){}"
 }
 
 func (f *fn) returnResults(values []string, results *types.Tuple) {
@@ -730,6 +730,9 @@ func pointerless(t types.Type) bool {
 
 // allocate makes cleared memory for a T, or for COUNT of them.
 func (g *gen) allocate(t types.Type, count string) string {
+	if incomplete(t) {
+		unsupported(token.NoPos, "%s can't be allocated in Go", t)
+	}
 	size := "sizeof(" + g.c(t) + ")"
 	if count != "" {
 		size = count + " * (int64_t)" + size

@@ -231,10 +231,9 @@ func (g *gen) zero(t types.Type) string {
 	if scalar(t) {
 		return "0"
 	}
-	if zeroSize(t) {
-		return "(" + g.c(t) + "){}"
-	}
-	return "(" + g.c(t) + "){0}"
+	// An aggregate can begin with nested empty structs. A literal 0 would
+	// try to initialize their nonexistent first field.
+	return "(" + g.c(t) + "){}"
 }
 
 const (

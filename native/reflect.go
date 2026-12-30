@@ -108,8 +108,10 @@ func (g *gen) reflectMakers() {
 		fmt.Fprintf(&selectCode, "  if (type == &%s) return K_%s;\n", d.name, name)
 		fmt.Fprintf(&g.code, "static %s %s(%s) {\n", shape.result, name, strings.Join(params, ", "))
 		results := sig.Results().Len()
-		if results > 0 {
-			fmt.Fprintf(&g.code, "  %s result = {0};\n", shape.result)
+		if results == 1 {
+			fmt.Fprintf(&g.code, "  %s result = %s;\n", shape.result, g.zero(sig.Results().At(0).Type()))
+		} else if results > 1 {
+			fmt.Fprintf(&g.code, "  %s result = {};\n", shape.result)
 		}
 		g.code.WriteString("  void *in[] = {")
 		for _, arg := range args {
