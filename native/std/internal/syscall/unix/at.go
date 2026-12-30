@@ -5,12 +5,8 @@ import (
 	"syscall"
 )
 
-func openAt(fd int, name string, flags int, perm uint32) int
 func readlinkAt(fd int, name string, buf []byte) int
-func mkdirAt(fd int, name string, perm uint32) int
-func chmodAt(fd int, name string, mode uint32, flags int) int
 func unlinkAt(fd int, name string, flags int) int
-func renameAt(from int, old string, to int, name string) int
 func linkAt(from int, old string, to int, name string, flags int) int
 func symlinkAt(target string, fd int, name string) int
 
@@ -26,10 +22,7 @@ func result(n int) (int, error) {
 func status(n int) error { _, err := result(n); return err }
 
 func Openat(fd int, name string, flags int, perm uint32) (int, error) {
-	if invalid(name) {
-		return -1, syscall.EINVAL
-	}
-	return result(openAt(fd, name, flags, perm))
+	return syscall.Openat(fd, name, flags, perm)
 }
 
 func Readlinkat(fd int, name string, b []byte) (int, error) {
@@ -40,17 +33,11 @@ func Readlinkat(fd int, name string, b []byte) (int, error) {
 }
 
 func Mkdirat(fd int, name string, perm uint32) error {
-	if invalid(name) {
-		return syscall.EINVAL
-	}
-	return status(mkdirAt(fd, name, perm))
+	return syscall.Mkdirat(fd, name, perm)
 }
 
 func Fchmodat(fd int, name string, mode uint32, flags int) error {
-	if invalid(name) {
-		return syscall.EINVAL
-	}
-	return status(chmodAt(fd, name, mode, flags))
+	return syscall.Fchmodat(fd, name, mode, flags)
 }
 
 func Unlinkat(fd int, name string, flags int) error {
@@ -61,10 +48,7 @@ func Unlinkat(fd int, name string, flags int) error {
 }
 
 func Renameat(from int, old string, to int, name string) error {
-	if invalid(old) || invalid(name) {
-		return syscall.EINVAL
-	}
-	return status(renameAt(from, old, to, name))
+	return syscall.Renameat(from, old, to, name)
 }
 
 func Linkat(from int, old string, to int, name string, flags int) error {

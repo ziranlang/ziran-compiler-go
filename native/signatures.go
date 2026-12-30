@@ -159,7 +159,8 @@ func portableSyscall(fn *ast.FuncDecl) bool {
 		return ok && typ.Name == "Cmsghdr" && (fn.Name.Name == "SetLen" || fn.Name.Name == "data")
 	}
 	switch fn.Name.Name {
-	case "StringBytePtr", "StringByteSlice", "BytePtrFromString", "ByteSliceFromString", "StringSlicePtr", "SlicePtrFromStrings",
+	case "Access", "Chmod", "Creat", "Mkdir", "Link", "Symlink", "Readlink", "Rename",
+		"StringBytePtr", "StringByteSlice", "BytePtrFromString", "ByteSliceFromString", "StringSlicePtr", "SlicePtrFromStrings",
 		"TimespecToNsec", "TimevalToNsec", "NsecToTimespec", "NsecToTimeval", "setTimespec", "setTimeval",
 		"ParseDirent", "readInt", "readIntLE", "readIntBE", "direntIno", "direntNamlen", "direntReclen", "ReadDirent",
 		"CmsgLen", "CmsgSpace", "cmsgAlignOf", "ParseSocketControlMessage", "socketControlMessageHeaderAndData",

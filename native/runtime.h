@@ -1671,7 +1671,7 @@ static int64_t go_stat_fields(int fd, GoString path, int flags, bool by_fd,
 
 #define gort_syscall_statFields(fd, path, flags, by_fd, out)                           \
   go_stat_fields((int)(fd), path, (int)(flags), by_fd, (out).p)
-#define gort_internal_syscall_unix_openAt(fd, path, flags, mode)                       \
+#define gort_syscall_openAt(fd, path, flags, mode)                                     \
   go_or_error(openat((int)(fd), go_c_path(path), (int)(flags), (mode_t)(mode)))
 #ifdef GO_ON_ZX
 #define gort_syscall_pread(fd, b, off)                                                 \
@@ -1711,9 +1711,9 @@ static int64_t gort_syscall_splice(int64_t in, int64_t *from, int64_t out, int64
   go_or_error(faccessat((int)(fd), go_c_path(path), (int)(mode), (int)(flags)))
 #define gort_internal_syscall_unix_readlinkAt(fd, path, b)                             \
   go_or_error(readlinkat((int)(fd), go_c_path(path), (char *)(b).p, (size_t)(b).n))
-#define gort_internal_syscall_unix_mkdirAt(fd, path, mode)                             \
+#define gort_syscall_mkdirAt(fd, path, mode)                                           \
   go_or_error(mkdirat((int)(fd), go_c_path(path), (mode_t)(mode)))
-#define gort_internal_syscall_unix_chmodAt(fd, path, mode, flags)                      \
+#define gort_syscall_chmodAt(fd, path, mode, flags)                                    \
   go_or_error(fchmodat((int)(fd), go_c_path(path), (mode_t)(mode), (int)(flags)))
 #define gort_syscall_fchownat(fd, path, uid, gid, flags)                               \
   go_or_error(                                                                         \
@@ -1740,10 +1740,14 @@ static int64_t gort_internal_syscall_unix_setTimesAt(int64_t fd, GoString path,
 #define gort_syscall_utimesNano(path, asec, ans, msec, mns)                            \
   gort_internal_syscall_unix_setTimesAt(AT_FDCWD, path, asec, ans, msec, mns, 0, 0)
 
+#define gort_syscall_setTimesAt gort_internal_syscall_unix_setTimesAt
+#define gort_syscall_readlinkAt gort_internal_syscall_unix_readlinkAt
+#define gort_syscall_linkAt gort_internal_syscall_unix_linkAt
+#define gort_syscall_symlinkAt gort_internal_syscall_unix_symlinkAt
 #define gort_syscall_unlinkAt gort_internal_syscall_unix_unlinkAt
 #define gort_internal_syscall_unix_unlinkAt(fd, path, flags)                           \
   go_or_error(unlinkat((int)(fd), go_c_path(path), (int)(flags)))
-#define gort_internal_syscall_unix_renameAt(from, old, to, path)                       \
+#define gort_syscall_renameAt(from, old, to, path)                                     \
   go_or_error(renameat((int)(from), go_c_path(old), (int)(to), go_c_path(path)))
 #define gort_internal_syscall_unix_linkAt(from, old, to, path, flags)                  \
   go_or_error(                                                                         \
