@@ -32,9 +32,25 @@ and verification with rotating keys still take longer than Go.
 
 To compare the current checkout with Go, run these commands from
 `frontends/go/native` on a Linux host with CPU 19 available. Choose a different
-CPU if needed. Both commands build the Go executable and the native ZX image.
+CPU if needed. All three commands build the Go executable and the native ZX image.
 
 ```sh
 taskset -c 19 python3 tests/benchmark.py --rounds 36
 taskset -c 19 python3 tests/benchmark.py --ed25519 --rounds 31
+taskset -c 19 python3 tests/benchmark.py --json --rounds 15
 ```
+
+## Compact records with two fields
+
+On 2026-12-30, frontend `20b2635` ran the `--json` comparison on the same CPU
+with Go 1.27.4. Each cell is the median of 15 runs in milliseconds per 1,000
+records, each using the best of five iterations. The programs alternated order.
+Each record contains an integer and a string. Both decoders start with a nil
+slice. The dynamic call passes its destination through `any`. Each decode is
+checked field by field outside the timed region. Other work was running.
+
+| Input | Go encode | ZX encode | Go decode | ZX decode | Go dynamic | ZX dynamic |
+|---|---:|---:|---:|---:|---:|---:|
+| Plain text | 0.068 | 0.069 | 0.127 | 0.039 | 0.126 | 0.309 |
+| UTF-8 | 0.075 | 0.081 | 0.161 | 0.055 | 0.159 | 0.414 |
+| Escapes | 0.088 | 0.102 | 0.252 | 0.254 | 0.259 | 0.621 |

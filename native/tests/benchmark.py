@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build library_speed.go with Go and Ziran and compare validated Linux runs."""
+"""Compare validated Go and native ZX library benchmarks on Linux."""
 import argparse
 from pathlib import Path
 import re
@@ -40,22 +40,26 @@ def compare(reference, compiled, rounds):
             for name, ms in times.items():
                 samples.setdefault((program, name), []).append(ms)
     print(f'Median of {rounds} runs, each best of five, in ms')
-    print(f'{"Work":12} {"Go":>8} {"ZX":>8} {"ZX/Go":>8}')
+    print(f'{"Work":16} {"Go":>8} {"ZX":>8} {"ZX/Go":>8}')
     for name in times:
         go, zx = (median(samples[p, name]) for p in (reference, compiled))
-        print(f'{name:12} {go:8.2f} {zx:8.2f} {zx/go:7.2f}x')
+        print(f'{name:16} {go:8.3f} {zx:8.3f} {zx/go:7.2f}x')
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--rounds', type=int, default=11)
-    parser.add_argument('--ed25519', action='store_true', help='time signing, repeated-key and rotating-key verification separately')
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument('--json', action='store_true', help='measure plain, UTF-8 and escaped JSON records')
+    group.add_argument('--ed25519', action='store_true', help='time signing, repeated-key and rotating-key verification separately')
     args = parser.parse_args()
     if args.rounds < 1:
         parser.error('--rounds must be positive')
     with tempfile.TemporaryDirectory(prefix='go-library-') as folder:
         work = Path(folder)
-        source = HERE / ('benchmarks/ed25519.go' if args.ed25519 else 'library_speed.go')
+        source = HERE / 'library_speed.go'
+        if args.ed25519 or args.json:
+            source = HERE / 'benchmarks' / ('ed25519.go' if args.ed25519 else 'json.go')
         reference, compiled = work / 'reference', work / 'compiled'
         tool, c, image = work / 'gonative', work / 'library.c', work / 'library.zx'
         for command in (['go', 'build', '-o', reference, source],

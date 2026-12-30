@@ -20,8 +20,9 @@ go build -o gonative .
 - `json.go` emits typed `encoding/json` calls for plain records with string,
   integer, boolean and simple slice fields. Encoding uses Go's quoting and
   formatting. For a nil slice of records, `json.h` checks compact JSON with
-  the exact field order and unescaped ASCII strings before allocating. Go's
-  decoder handles other layouts, reused slices and error reporting.
+  the exact field order before allocating the result. It validates plain UTF-8
+  directly and uses Go's `jsonwire` to parse escapes and replace invalid UTF-8.
+  Go's decoder handles other layouts, reused slices and error reporting.
 - `runtime.h` has maps, strings, interfaces, panics, goroutines, channels and
   timers. Goroutines share one thread: ZX fibers in an image, `ucontext` in a
   host build. `netpoll.h` schedules descriptor waits alongside timers, wakes
@@ -117,6 +118,10 @@ run and reports the median of 11 runs. Each program times its best of five
 iterations per workload. `--rounds N` changes the number of runs. A ZX/Go
 ratio below one means less time in the ZX build. These measurements exclude
 build and startup time. They cover individual operations, not server throughput.
+
+`python3 tests/benchmark.py --json` compares 1,000 compact records containing
+plain text, UTF-8 or JSON escapes. It times encoding and decoding, including a
+separate call through an `any` destination. It checks every decoded field.
 
 `python3 tests/benchmark.py --ed25519` measures 64 signatures, 64 verifications
 with one public key and 64 verifications with rotating keys separately. These
