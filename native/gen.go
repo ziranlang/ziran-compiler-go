@@ -267,7 +267,8 @@ func generate(p *program, main *pkg, header string, sources *sourceMap, callback
 	}
 	contention := used("SetBlockProfileRate") || used("SetMutexProfileFraction") || used("readContention")
 	traceback := reached("runtime/debug", "SetTraceback")
-	trace := events || contention || traceback || used("tracePCs") || used("traceInfo") || used("traceStack") || used("readProfile") ||
+	cpu := used("SetCPUProfileRate") || reached("runtime/pprof", "readCPU")
+	trace := cpu || events || contention || traceback || used("tracePCs") || used("traceInfo") || used("traceStack") || used("readProfile") ||
 		used("traceGoroutines") || reached("runtime/pprof", "traceGoroutines") || reached("runtime/pprof", "pcLimit") ||
 		reached("runtime/pprof", "runtime_setProfLabel") || reached("runtime/pprof", "runtime_getProfLabel")
 	needsFaults := reached("runtime/debug", "SetPanicOnFault")
@@ -285,6 +286,9 @@ func generate(p *program, main *pkg, header string, sources *sourceMap, callback
 	}
 	if traceback {
 		header = "#define GO_HAS_TRACEBACK 1\n" + header
+	}
+	if cpu {
+		header = "#define GO_HAS_CPU 1\n" + header
 	}
 	if contention {
 		header = "#define GO_HAS_CONTENTION 1\n" + header
@@ -353,7 +357,7 @@ func (g *gen) marks(out *strings.Builder) {
 		lines = append(lines, line)
 	}
 	sort.Strings(lines)
-	fmt.Fprintf(out, "static void go_mark_globals(void) {\n%s  go_mark_range((uintptr_t)go_parked, sizeof go_parked);\n  go_mark((uintptr_t)go_timers);\n  go_mark((uintptr_t)go_first);\n  go_mark((uintptr_t)go_current);\n#if defined(GO_SITE_COUNT) || !defined(GO_ON_ZX)\n  go_mark((uintptr_t)go_youngest);\n#endif\n}\n\n", strings.Join(lines, ""))
+	fmt.Fprintf(out, "static void go_mark_globals(void) {\n%s  go_mark_range((uintptr_t)go_parked, sizeof go_parked);\n  go_mark((uintptr_t)go_timers);\n  go_mark((uintptr_t)go_first);\n  go_mark((uintptr_t)go_current);\n#ifdef GO_HAS_CPU\n  go_mark_range((uintptr_t)go_cpu.tags, go_cpu.count * sizeof *go_cpu.tags);\n#endif\n#if defined(GO_SITE_COUNT) || !defined(GO_ON_ZX)\n  go_mark((uintptr_t)go_youngest);\n#endif\n}\n\n", strings.Join(lines, ""))
 }
 
 func (g *gen) drain() {

@@ -71,7 +71,7 @@ func main() {
 	if err := pprof.Lookup("heap").WriteTo(&out, 1); err != nil || !strings.Contains(out.String(), "heap profile:") {
 		panic("missing heap profile")
 	}
-	for _, name := range []string{"goroutine", "heap", "allocs", "held"} {
+	for _, name := range []string{"goroutine", "threadcreate", "heap", "allocs", "held"} {
 		out.Reset()
 		if err := pprof.Lookup(name).WriteTo(&out, 0); err != nil {
 			panic(err)

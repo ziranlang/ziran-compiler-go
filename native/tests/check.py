@@ -63,6 +63,16 @@ def compare(tool, source, folder, zx):
                 if code > 0 and all(part in data for part in required):
                     return 0, b''
                 return 1, data[:1000]
+            if source.stem == 'cpu' and not code:
+                # Time and the number of samples vary. Check that Go resolves
+                # the sampled function and its label in the CPU profile.
+                profile = folder / (name + '.pprof')
+                profile.write_bytes(data)
+                code, parsed = run(['go', 'tool', 'pprof', '-raw', profile])
+                if code or not all(field in parsed for field in
+                                   (b'cpu/nanoseconds', b'main.measuredWork', b'phase:[compute]')):
+                    return 1, parsed[:1000]
+                return 0, b''
             if source.stem != 'execution' or code:
                 return code, data
             # Verify the wire format and transitions with Go's own reader.
@@ -84,7 +94,7 @@ def compare(tool, source, folder, zx):
         # Timings go to standard error in the speed program.
         if source.stem == 'library_speed':
             got, want = [(code, [l for l in out.splitlines() if b' ms' not in l]) for code, out in (got, want)]
-        if source.stem in ('traceback', 'execution') and (got[0] or want[0]):
+        if source.stem in ('traceback', 'execution', 'cpu') and (got[0] or want[0]):
             return f'{source.name}: invalid runtime output: {got!r}, Go: {want!r}'[:2000]
         if got == want:
             return None

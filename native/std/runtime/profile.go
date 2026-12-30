@@ -80,3 +80,15 @@ func MutexProfile(p []BlockProfileRecord) (int, bool) { return contentionProfile
 // CPUProfile was removed from Go. Its exported entry still panics for callers
 // of the old API. runtime/pprof owns the streaming interface.
 func CPUProfile() []byte { panic("CPUProfile no longer available") }
+
+// SetCPUProfileRate starts sampling the scheduler thread, or stops it at zero.
+func SetCPUProfileRate(hz int)
+
+// The portable scheduler has one initial thread, created before any Go frame.
+func ThreadCreateProfile(p []StackRecord) (int, bool) {
+	if len(p) == 0 {
+		return 1, false
+	}
+	p[0] = StackRecord{}
+	return 1, true
+}

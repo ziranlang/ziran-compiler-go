@@ -81,7 +81,7 @@ func (f *fn) traceAt(pos token.Pos) {
 		return
 	}
 	pc := f.g.site(f.sourceName, pos, f.entry)
-	line := fmt.Sprintf("trace.pc = %d;", pc)
+	line := fmt.Sprintf("trace.pc = %d; go_cpu_poll();", pc)
 	if len(f.out) == 0 || f.out[len(f.out)-1] != line {
 		f.out = append(f.out, line)
 	}

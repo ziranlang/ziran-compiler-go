@@ -16,11 +16,12 @@ func lockProfiles() {
 	profiles.mu.Lock()
 	if profiles.m == nil {
 		profiles.m = map[string]*Profile{
-			"goroutine": goroutineProfile,
-			"heap":      heapProfile,
-			"allocs":    allocsProfile,
-			"block":     blockProfile,
-			"mutex":     mutexProfile,
+			"goroutine":    goroutineProfile,
+			"threadcreate": threadcreateProfile,
+			"heap":         heapProfile,
+			"allocs":       allocsProfile,
+			"block":        blockProfile,
+			"mutex":        mutexProfile,
 		}
 	}
 }
@@ -126,4 +127,22 @@ func contention(p []profilerecord.BlockProfileRecord, read func([]runtime.BlockP
 		}
 	}
 	return n, ok
+}
+
+func pprof_threadCreateInternal(p []profilerecord.StackRecord) (int, bool) {
+	var records [1]runtime.StackRecord
+	n, ok := runtime.ThreadCreateProfile(records[:min(len(p), len(records))])
+	if ok {
+		p[0].Stack = records[0].Stack()
+	}
+	return n, ok
+}
+
+func readCPU(words **uint64, n *int, labels **unsafe.Pointer, count *int) bool
+func readProfile() ([]uint64, []unsafe.Pointer, bool) {
+	var words *uint64
+	var labels *unsafe.Pointer
+	var n, count int
+	eof := readCPU(&words, &n, &labels, &count)
+	return unsafe.Slice(words, n), unsafe.Slice(labels, count), eof
 }

@@ -2524,6 +2524,12 @@ static void go_panic_traceback(void) {
 }
 #endif
 
+#ifdef GO_HAS_CPU
+#include "cpu.h"
+#else
+#define go_cpu_poll() ((void)0)
+#endif
+
 #ifdef GO_HAS_EVENTS
 #include "events.h"
 #endif
