@@ -600,6 +600,17 @@ static int32_t go_decode(GoString s, int64_t at, int64_t *width) {
   return r;
 }
 
+/* String ranges and DecodeRuneInString use the same malformed-input rules. */
+static void gort_unicode_utf8_DecodeRuneInString(GoString s, int32_t *r,
+                                                 int64_t *width) {
+  if (!s.n) {
+    *r = 0xfffd;
+    *width = 0;
+    return;
+  }
+  *r = go_decode(s, 0, width);
+}
+
 static int go_encode(uint8_t *p, int64_t r) {
   if (r < 0 || r > 0x10ffff || (r >= 0xd800 && r < 0xe000)) {
     r = 0xfffd;
