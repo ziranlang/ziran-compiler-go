@@ -48,50 +48,46 @@ func (m *Mutex) Unlock() {
 	}
 }
 
+// Writers serialize on w. Once a writer has w, new readers wait in the
+// next batch while the writer waits for the current batch to finish.
 type RWMutex struct {
-	held    bool
+	w       Mutex
 	readers int
-	waiting int
+	blocked int
 }
 
 func (m *RWMutex) Lock() {
-	for m.held || m.readers > 0 {
-		m.waiting++
-		parkMutex(unsafe.Pointer(m))
-		m.waiting--
+	m.w.Lock()
+	if m.readers != 0 {
+		parkMutex(unsafe.Pointer(&m.readers))
 	}
-	m.held = true
 }
 
-func (m *RWMutex) TryLock() bool {
-	if m.held || m.readers > 0 {
-		return false
-	}
-	m.held = true
-	return true
-}
+func (m *RWMutex) TryLock() bool { return m.readers == 0 && m.w.TryLock() }
 
 func (m *RWMutex) Unlock() {
-	if !m.held {
+	if !m.w.held || m.readers != 0 {
 		fatal("sync: Unlock of unlocked RWMutex")
 	}
-	m.held = false
-	if m.waiting > 0 {
-		wake(unsafe.Pointer(m), true)
+	// Give the entire waiting batch its read locks before a second writer
+	// can run, even if some of those readers have not resumed yet.
+	if m.blocked != 0 {
+		m.readers = m.blocked
+		m.blocked = 0
+		wake(unsafe.Pointer(&m.blocked), true)
 	}
+	m.w.Unlock()
 }
 
 func (m *RWMutex) RLock() {
-	for m.held {
-		m.waiting++
-		parkMutex(unsafe.Pointer(m))
-		m.waiting--
+	if !m.TryRLock() {
+		m.blocked++
+		parkMutex(unsafe.Pointer(&m.blocked))
 	}
-	m.readers++
 }
 
 func (m *RWMutex) TryRLock() bool {
-	if m.held {
+	if m.w.held {
 		return false
 	}
 	m.readers++
@@ -103,8 +99,8 @@ func (m *RWMutex) RUnlock() {
 		fatal("sync: RUnlock of unlocked RWMutex")
 	}
 	m.readers--
-	if m.readers == 0 && m.waiting > 0 {
-		wake(unsafe.Pointer(m), true)
+	if m.readers == 0 && m.w.held {
+		wake(unsafe.Pointer(&m.readers), false)
 	}
 }
 
@@ -132,30 +128,6 @@ func (o *Once) first(f func()) {
 	if !o.done {
 		defer func() { o.done = true }()
 		f()
-	}
-}
-
-func OnceFunc(f func()) func() {
-	var once Once
-	return func() { once.Do(f) }
-}
-
-func OnceValue[T any](f func() T) func() T {
-	var once Once
-	var result T
-	return func() T {
-		once.Do(func() { result = f() })
-		return result
-	}
-}
-
-func OnceValues[T1, T2 any](f func() (T1, T2)) func() (T1, T2) {
-	var once Once
-	var a T1
-	var b T2
-	return func() (T1, T2) {
-		once.Do(func() { a, b = f() })
-		return a, b
 	}
 }
 

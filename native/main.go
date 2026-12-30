@@ -212,6 +212,11 @@ func (p *program) check(path string) (*types.Package, error) {
 		item.GoFiles = append(item.GoFiles, "cgo.go")
 	}
 	files := p.replaced(path)
+	// Keep the toolchain's panic replay and closure lifetime rules. Only
+	// the Once primitive itself depends on the cooperative scheduler.
+	if item.Standard && path == "sync" {
+		files = append(files, filepath.Join(item.Dir, "oncefunc.go"))
+	}
 	edwards := item.Standard && path == "crypto/internal/fips140/edwards25519"
 	if item.Standard && path == "internal/reflectlite" {
 		files = append(files, filepath.Join(item.Dir, "..", "..", "reflect", "iter.go"))
