@@ -5,6 +5,14 @@ import (
 	"unsafe"
 )
 
+// Match the raw option entry points used by golang.org/x/net/internal/socket.
+//
+//go:linkname rawSet syscall.setsockopt
+func rawSet(fd, level, opt int, value unsafe.Pointer, size uintptr) error
+
+//go:linkname rawGet syscall.getsockopt
+func rawGet(fd, level, opt int, value unsafe.Pointer, size *uint32) error
+
 func must(err error) {
 	if err != nil {
 		panic(err)
@@ -25,6 +33,12 @@ func main() {
 		pair, err := syscall.Socketpair(syscall.AF_UNIX, kind|syscall.SOCK_NONBLOCK, 0)
 		must(err)
 		a, b := pair[0], pair[1]
+		var raw int32
+		size := uint32(unsafe.Sizeof(raw))
+		must(rawSet(a, syscall.SOL_SOCKET, syscall.SO_KEEPALIVE, unsafe.Pointer(&raw), uintptr(size)))
+		raw = -1
+		must(rawGet(a, syscall.SOL_SOCKET, syscall.SO_KEEPALIVE, unsafe.Pointer(&raw), &size))
+		println(raw, size, rawGet(-1, syscall.SOL_SOCKET, syscall.SO_TYPE, unsafe.Pointer(&raw), &size) == syscall.EBADF)
 		typ, err := syscall.GetsockoptInt(a, syscall.SOL_SOCKET, syscall.SO_TYPE)
 		must(err)
 		must(syscall.SetsockoptInt(a, syscall.SOL_SOCKET, syscall.SO_KEEPALIVE, 1))

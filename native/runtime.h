@@ -2068,17 +2068,12 @@ static int64_t gort_syscall_socketpair(int64_t domain, int64_t type, int64_t pro
   return 0;
 }
 
-static int64_t gort_syscall_setOption(int64_t fd, int64_t level, int64_t option,
-                                      int32_t value) {
-  return go_or_error(
-      setsockopt((int)fd, (int)level, (int)option, &value, sizeof value));
-}
-
-static int64_t gort_syscall_getOption(int64_t fd, int64_t level, int64_t option,
-                                      int32_t *value) {
-  socklen_t size = sizeof *value;
-  return go_or_error(getsockopt((int)fd, (int)level, (int)option, value, &size));
-}
+#define gort_syscall_setOption(fd, level, option, value, size)                         \
+  go_or_error(                                                                         \
+      setsockopt((int)(fd), (int)(level), (int)(option), (value), (socklen_t)(size)))
+#define gort_syscall_getOption(fd, level, option, value, size)                         \
+  go_or_error(getsockopt((int)(fd), (int)(level), (int)(option), (value),              \
+                         (socklen_t *)(size)))
 
 /* Pass fixed-width fields, never host pointers or struct padding. Each record
  * holds index, flags, MTU, hardware type, address length, then name and address. */

@@ -29,8 +29,8 @@ func socket(domain, typ, proto int) int
 func socketpair(domain, typ, proto int, first, second *int32) int
 func shutdown(fd, how int) int
 func listen(fd, backlog int) int
-func setOption(fd, level, option int, value int32) int
-func getOption(fd, level, option int, value *int32) int
+func setOption(fd, level, option int, value unsafe.Pointer, size uintptr) int
+func getOption(fd, level, option int, value unsafe.Pointer, size *uint32) int
 
 func Socket(domain, typ, proto int) (int, error) { return check(socket(domain, typ, proto)) }
 func Socketpair(domain, typ, proto int) ([2]int, error) {
@@ -42,13 +42,24 @@ func Socketpair(domain, typ, proto int) ([2]int, error) {
 }
 func Shutdown(fd, how int) error   { _, err := check(shutdown(fd, how)); return err }
 func Listen(fd, backlog int) error { _, err := check(listen(fd, backlog)); return err }
-func SetsockoptInt(fd, level, opt, value int) error {
-	_, err := check(setOption(fd, level, opt, int32(value)))
+
+// The x/net socket package links these two raw option functions directly.
+func setsockopt(fd, level, opt int, value unsafe.Pointer, size uintptr) error {
+	_, err := check(setOption(fd, level, opt, value, size))
 	return err
+}
+func getsockopt(fd, level, opt int, value unsafe.Pointer, size *uint32) error {
+	_, err := check(getOption(fd, level, opt, value, size))
+	return err
+}
+func SetsockoptInt(fd, level, opt, value int) error {
+	v := int32(value)
+	return setsockopt(fd, level, opt, unsafe.Pointer(&v), unsafe.Sizeof(v))
 }
 func GetsockoptInt(fd, level, opt int) (int, error) {
 	var value int32
-	_, err := check(getOption(fd, level, opt, &value))
+	size := uint32(unsafe.Sizeof(value))
+	err := getsockopt(fd, level, opt, unsafe.Pointer(&value), &size)
 	return int(value), err
 }
 

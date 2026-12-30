@@ -138,7 +138,7 @@ func generate(p *program, main *pkg, header string, sources *sourceMap, callback
 					if len(words) != 3 || words[0] != "//go:linkname" {
 						continue
 					}
-					links = append(links, [3]string{item.ImportPath, words[1], words[2]})
+					links = append(links, [3]string{item.types.Path(), words[1], words[2]})
 				}
 			}
 		}
