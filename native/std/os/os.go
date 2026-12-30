@@ -3,34 +3,16 @@ package os
 
 import (
 	"io"
-	"sync/atomic"
 	"syscall"
-)
-
-type file struct {
-	pfd                             fileDescriptor
-	dirinfo                         atomic.Pointer[dirInfo]
-	name                            string
-	appendMode, inRoot, nonBlocking bool
-}
-
-const (
-	kindOpenFile = iota
-	kindPipe
-	kindNewFile
 )
 
 const DevNull = "/dev/null"
 const supportsCloseOnExec = true
 
-func newFile(fd int, name string, kind int, nonBlocking bool) *File {
-	return &File{&file{pfd: fileDescriptor{fd}, name: name, nonBlocking: nonBlocking}}
-}
-
 var (
-	Stdin  = newFile(0, "/dev/stdin", kindOpenFile, false)
-	Stdout = newFile(1, "/dev/stdout", kindOpenFile, false)
-	Stderr = newFile(2, "/dev/stderr", kindOpenFile, false)
+	Stdin  = newFile(0, "/dev/stdin", kindNewFile, false)
+	Stdout = newFile(1, "/dev/stdout", kindNewFile, false)
+	Stderr = newFile(2, "/dev/stderr", kindNewFile, false)
 	Args   = arguments()
 )
 
@@ -52,44 +34,21 @@ func arguments() []string {
 }
 
 func (f *File) Name() string { return f.name }
-func (f *File) Fd() uintptr {
-	if f == nil {
-		return ^uintptr(0)
-	}
-	return uintptr(f.pfd.fd)
-}
-func (f *File) Read(b []byte) (int, error) {
-	if err := f.check("read"); err != nil {
+func (f *File) Write(b []byte) (int, error) {
+	if err := f.checkValid("write"); err != nil {
 		return 0, err
 	}
-	if len(b) == 0 {
-		return 0, nil
+	n, err := f.write(b)
+	if n < 0 {
+		n = 0
 	}
-	n, err := syscall.Read(f.pfd.fd, b)
 	if err != nil {
-		return 0, &PathError{Op: "read", Path: f.name, Err: err}
+		return n, f.wrapErr("write", err)
 	}
-	if n == 0 {
-		return 0, io.EOF
+	if n != len(b) {
+		return n, io.ErrShortWrite
 	}
 	return n, nil
-}
-func (f *File) Write(b []byte) (int, error) {
-	if err := f.check("write"); err != nil {
-		return 0, err
-	}
-	done := 0
-	for done < len(b) {
-		n, err := syscall.Write(f.pfd.fd, b[done:])
-		if err != nil {
-			return done, &PathError{Op: "write", Path: f.name, Err: err}
-		}
-		if n == 0 {
-			return done, io.ErrShortWrite
-		}
-		done += n
-	}
-	return done, nil
 }
 func (f *File) WriteString(s string) (int, error) { return f.Write([]byte(s)) }
 

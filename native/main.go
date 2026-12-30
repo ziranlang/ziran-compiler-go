@@ -171,10 +171,19 @@ func (i importer) Import(path string) (*types.Package, error) {
 // std/os. Keep the toolchain's portable operations and the entire dirFS type.
 var osFunctions = map[string][]string{
 	"file.go":       {"NewFile", "UserCacheDir", "UserConfigDir", "UserHomeDir", "DirFS"},
-	"file_unix.go":  {"newFileFromNewFile", "Truncate", "fixLongPath"},
+	"file_unix.go":  {"newFileFromNewFile", "newFile", "Truncate", "fixLongPath"},
 	"file_posix.go": {"Chown", "Lchown", "Chtimes", "chtimesUtimes"},
 	"proc.go":       {"Getuid", "Geteuid", "Getgid", "Getegid", "Getgroups"},
 	"env.go":        {"Expand", "ExpandEnv", "isShellSpecialVar", "isAlphaNum", "getShellName"},
+}
+
+// Keep the toolchain's file lifetime, descriptor locking and deadline logic.
+// The C99 runtime implements the poll hooks used by internal/poll.FD.
+var osFileMethods = []string{
+	"Fd", "fd", "Close", "close", "Read", "read", "write", "checkValid",
+	"ReadAt", "pread", "WriteAt", "pwrite", "Seek", "seek",
+	"Chmod", "chmod", "Chown", "Chdir", "Truncate", "Sync", "SyscallConn",
+	"SetDeadline", "setDeadline", "SetReadDeadline", "setReadDeadline", "SetWriteDeadline", "setWriteDeadline",
 }
 
 func selectOS(file *ast.File, names []string) {
@@ -185,11 +194,22 @@ func selectOS(file *ast.File, names []string) {
 				return false
 			}
 			if decl.Tok == token.TYPE && len(decl.Specs) == 1 {
-				return decl.Specs[0].(*ast.TypeSpec).Name.Name != "dirFS"
+				name := decl.Specs[0].(*ast.TypeSpec).Name.Name
+				return name != "dirFS" && name != "file" && name != "newFileKind"
+			}
+			if decl.Tok == token.VAR && len(decl.Specs) == 1 {
+				return decl.Specs[0].(*ast.ValueSpec).Names[0].Name != "errWriteAtInAppendMode"
+			}
+			if decl.Tok == token.CONST && len(decl.Specs) > 0 {
+				return decl.Specs[0].(*ast.ValueSpec).Names[0].Name != "kindNewFile"
 			}
 		case *ast.FuncDecl:
 			if decl.Recv == nil {
 				return !slices.Contains(names, decl.Name.Name)
+			}
+			if ptr, ok := decl.Recv.List[0].Type.(*ast.StarExpr); ok {
+				recv, ok := ptr.X.(*ast.Ident)
+				return !ok || (recv.Name != "File" && recv.Name != "file") || !slices.Contains(osFileMethods, decl.Name.Name)
 			}
 			recv, ok := decl.Recv.List[0].Type.(*ast.Ident)
 			return !ok || recv.Name != "dirFS"
@@ -230,7 +250,7 @@ func (p *program) check(path string) (*types.Package, error) {
 			if item.Standard && path == "os" {
 				switch name {
 				case "types.go", "types_unix.go", "stat.go", "stat_linux.go",
-					"error.go", "error_errno.go", "dir.go", "dir_unix.go", "dirent_linux.go", "removeall_at.go", "pipe2_unix.go",
+					"error.go", "error_errno.go", "dir.go", "dir_unix.go", "dirent_linux.go", "removeall_at.go", "pipe2_unix.go", "rawconn.go",
 					"path.go", "path_unix.go", "root.go", "root_unix.go", "root_openat.go",
 					"root_nonwindows.go", "eloop_other.go", "tempfile.go", "exec.go", "exec_posix.go", "exec_linux.go", "exec_unix.go":
 				default:

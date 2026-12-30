@@ -2,7 +2,9 @@ package os
 
 import (
 	"errors"
+	"internal/poll"
 	"internal/syscall/unix"
+	"io"
 	"syscall"
 )
 
@@ -28,8 +30,11 @@ func ignoringEINTR(f func() error) error {
 }
 
 func (f *File) wrapErr(op string, err error) error {
-	if err == nil {
-		return nil
+	if err == nil || err == io.EOF {
+		return err
+	}
+	if err == poll.ErrFileClosing {
+		err = ErrClosed
 	}
 	return &PathError{Op: op, Path: f.name, Err: err}
 }
@@ -52,7 +57,7 @@ func (f *File) Stat() (FileInfo, error) {
 		return nil, err
 	}
 	var fs fileStat
-	if err := ignoringEINTR(func() error { return syscall.Fstat(f.pfd.fd, &fs.sys) }); err != nil {
+	if err := f.pfd.Fstat(&fs.sys); err != nil {
 		return nil, f.wrapErr("stat", err)
 	}
 	fillFileStatFromSys(&fs, f.name)

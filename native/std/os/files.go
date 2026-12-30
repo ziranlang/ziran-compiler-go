@@ -1,7 +1,6 @@
 package os
 
 import (
-	"errors"
 	"io"
 	"io/fs"
 	"slices"
@@ -56,43 +55,8 @@ func (f *File) check(op string) error {
 	if f == nil {
 		return ErrInvalid
 	}
-	if f.pfd.fd < 0 {
+	if f.pfd.Sysfd < 0 {
 		return &PathError{Op: op, Path: f.name, Err: ErrClosed}
-	}
-	return nil
-}
-
-func (f *File) Close() error {
-	if err := f.check("close"); err != nil {
-		return err
-	}
-	f.resetDir()
-	fd := f.pfd.fd
-	f.pfd.fd = -1
-	if err := syscall.Close(fd); err != nil {
-		return &PathError{Op: "close", Path: f.name, Err: err}
-	}
-	return nil
-}
-
-func (f *File) Seek(offset int64, whence int) (int64, error) {
-	if err := f.check("seek"); err != nil {
-		return 0, err
-	}
-	f.resetDir()
-	n, err := syscall.Seek(f.pfd.fd, offset, whence)
-	if err != nil {
-		return 0, &PathError{Op: "seek", Path: f.name, Err: err}
-	}
-	return n, nil
-}
-
-func (f *File) Sync() error {
-	if err := f.check("sync"); err != nil {
-		return err
-	}
-	if err := syscall.Fsync(f.pfd.fd); err != nil {
-		return &PathError{Op: "sync", Path: f.name, Err: err}
 	}
 	return nil
 }
@@ -111,27 +75,6 @@ func (f *File) WriteTo(w io.Writer) (int64, error) {
 		return 0, err
 	}
 	return io.Copy(w, struct{ io.Reader }{f})
-}
-
-func (f *File) descriptorOp(op string, call func(int) error) error {
-	if err := f.check(op); err != nil {
-		return err
-	}
-	return f.wrapErr(op, ignoringEINTR(func() error { return call(f.pfd.fd) }))
-}
-
-func (f *File) Chdir() error { return f.descriptorOp("chdir", syscall.Fchdir) }
-
-func (f *File) Chmod(mode FileMode) error {
-	return f.descriptorOp("chmod", func(fd int) error { return syscall.Fchmod(fd, syscallMode(mode)) })
-}
-
-func (f *File) Chown(uid, gid int) error {
-	return f.descriptorOp("chown", func(fd int) error { return syscall.Fchown(fd, uid, gid) })
-}
-
-func (f *File) Truncate(size int64) error {
-	return f.descriptorOp("truncate", func(fd int) error { return syscall.Ftruncate(fd, size) })
 }
 
 func ReadFile(name string) ([]byte, error) {
@@ -181,56 +124,4 @@ func WriteFile(name string, data []byte, perm FileMode) error {
 		return err
 	}
 	return closeErr
-}
-
-// ReadAt never changes the descriptor's sequential read position.
-func (f *File) ReadAt(b []byte, off int64) (int, error) {
-	if err := f.check("read"); err != nil {
-		return 0, err
-	}
-	if off < 0 {
-		return 0, &PathError{Op: "readat", Path: f.name, Err: errors.New("negative offset")}
-	}
-	n := 0
-	for n < len(b) {
-		count, err := syscall.Pread(f.pfd.fd, b[n:], off+int64(n))
-		if err == syscall.EINTR {
-			continue
-		}
-		if err != nil {
-			return n, &PathError{Op: "read", Path: f.name, Err: err}
-		}
-		if count == 0 {
-			return n, io.EOF
-		}
-		n += count
-	}
-	return n, nil
-}
-
-func (f *File) WriteAt(b []byte, off int64) (int, error) {
-	if err := f.check("write"); err != nil {
-		return 0, err
-	}
-	if f.appendMode {
-		return 0, errors.New("os: invalid use of WriteAt on file opened with O_APPEND")
-	}
-	if off < 0 {
-		return 0, &PathError{Op: "writeat", Path: f.name, Err: errors.New("negative offset")}
-	}
-	n := 0
-	for n < len(b) {
-		count, err := syscall.Pwrite(f.pfd.fd, b[n:], off+int64(n))
-		if err == syscall.EINTR {
-			continue
-		}
-		if err != nil {
-			return n, &PathError{Op: "write", Path: f.name, Err: err}
-		}
-		if count == 0 {
-			return n, io.ErrShortWrite
-		}
-		n += count
-	}
-	return n, nil
 }

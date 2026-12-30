@@ -49,7 +49,9 @@ ZX and the 64-bit host C comparison builds use a nonmoving mark-and-sweep
 heap. ZX requires a host that supplies live roots. Host C scans saved registers
 and goroutine stacks conservatively within a 4 GiB virtual heap reservation.
 `os` covers standard streams, arguments, user and group IDs, the environment,
-file I/O, metadata and directory-relative operations. Go images start with a
+file I/O, metadata and directory-relative operations. The Go toolchain's
+`internal/poll.FD` connects file deadlines, descriptor callbacks, locking
+and close notifications to the C99 poller. Go images start with a
 `/tmp` directory. A custom `TMPDIR` must already exist. Programs that reach
 time zone lookup embed the Go toolchain's IANA data through `time/tzdata`.
 `os.Root` uses the installed Go toolchain's path walker and the C99 descriptor
