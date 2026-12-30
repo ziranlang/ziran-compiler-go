@@ -1564,15 +1564,16 @@ static int64_t go_or_error(int64_t n) {
 #ifdef GO_HAS_MMAP
 #include <sys/mman.h>
 
-static int64_t gort_syscall_mapMemory(int64_t fd, int64_t offset, int64_t length,
-                                      int64_t prot, int64_t flags, void **result) {
+static int64_t gort_syscall_mapMemory(void *hint, int64_t fd, int64_t offset,
+                                      int64_t length, int64_t prot, int64_t flags,
+                                      void **result) {
   if ((uint64_t)length > SIZE_MAX) {
     return -ENOMEM;
   }
 #ifdef GO_ON_ZX
-  void *base = mmap64(NULL, (size_t)length, (int)prot, (int)flags, (int)fd, offset);
+  void *base = mmap64(hint, (size_t)length, (int)prot, (int)flags, (int)fd, offset);
 #else
-  void *base = mmap(NULL, (size_t)length, (int)prot, (int)flags, (int)fd, offset);
+  void *base = mmap(hint, (size_t)length, (int)prot, (int)flags, (int)fd, offset);
 #endif
   if (base == MAP_FAILED) {
     return -errno;
@@ -1581,7 +1582,30 @@ static int64_t gort_syscall_mapMemory(int64_t fd, int64_t offset, int64_t length
   return 0;
 }
 
-#define gort_syscall_unmapMemory(b) go_or_error(munmap((b).p, (size_t)(b).n))
+#ifndef GO_ON_ZX
+extern void *mremap(void *, size_t, size_t, int, ...);
+#endif
+static int64_t gort_syscall_remapMemory(void *address, uint64_t old_size,
+                                        uint64_t new_size, int64_t flags, void *target,
+                                        void **result) {
+  if (old_size > SIZE_MAX || new_size > SIZE_MAX) {
+    return -ENOMEM;
+  }
+  void *base = mremap(address, (size_t)old_size, (size_t)new_size, (int)flags, target);
+  if (base == MAP_FAILED) {
+    return -errno;
+  }
+  *result = base;
+  return 0;
+}
+
+static int64_t gort_syscall_unmapMemory(void *address, uint64_t size) {
+  if (size > SIZE_MAX) {
+    return -EINVAL;
+  }
+  return go_or_error(munmap(address, (size_t)size));
+}
+
 #define gort_syscall_protectMemory(b, prot)                                            \
   go_or_error(mprotect((b).p, (size_t)(b).n, (int)(prot)))
 #endif

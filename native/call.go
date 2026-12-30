@@ -54,6 +54,19 @@ func (f *fn) call(e *ast.CallExpr, discard bool) string {
 	return result
 }
 
+const unixPackage = "golang.org/x/sys/unix"
+
+// Match the caller's constants, never the host's raw syscall numbers.
+var linuxTraps = map[string]map[string]string{
+	"syscall.Syscall6": {"SYS_RECVMMSG": "socketBatch", "SYS_SENDMMSG": "socketBatch"},
+	unixPackage + ".Syscall": {
+		"SYS_SENDMSG": "rawSendmsg", "SYS_RECVMSG": "rawRecvmsg", "SYS_MUNMAP": "rawMunmap",
+	},
+	unixPackage + ".Syscall6": {
+		"SYS_GETSOCKOPT": "rawGetsockopt", "SYS_MMAP": "rawMmap", "SYS_MREMAP": "rawMremap",
+	},
+}
+
 // Resolve only the supported constant Linux traps. Other raw syscalls must
 // still produce a compile error, including calls through function values.
 func (f *fn) callTarget(fun ast.Expr, args []ast.Expr) (*types.Func, string) {
@@ -61,21 +74,22 @@ func (f *fn) callTarget(fun ast.Expr, args []ast.Expr) (*types.Func, string) {
 	if sel, ok := fun.(*ast.SelectorExpr); ok && f.info.Selections[sel] == nil {
 		id = sel.Sel
 	}
-	if id != nil && id.Name == "Syscall6" && len(args) == 7 {
-		if obj, ok := f.info.Uses[id].(*types.Func); ok && qualified(obj) == "syscall.Syscall6" {
-			scope := obj.Pkg().Scope()
-			trap := f.info.Types[args[0]].Value
-			if trap != nil {
-				for _, name := range []string{"SYS_RECVMMSG", "SYS_SENDMMSG"} {
-					if n, ok := scope.Lookup(name).(*types.Const); ok && constant.Compare(trap, token.EQL, n.Val()) {
-						batch := scope.Lookup("socketBatch").(*types.Func)
-						return batch, f.g.functionAt(batch, nil, id.Pos())
-					}
-				}
-				unsupported(id.Pos(), "unsupported Linux syscall.Syscall6 trap %s", trap)
-			}
+	if id == nil || (id.Name != "Syscall" && id.Name != "Syscall6") || len(args) == 0 {
+		return f.instanceOf(fun)
+	}
+	obj, ok := f.info.Uses[id].(*types.Func)
+	trap := f.info.Types[args[0]].Value
+	if !ok || trap == nil || linuxTraps[qualified(obj)] == nil {
+		return f.instanceOf(fun)
+	}
+	for name, target := range linuxTraps[qualified(obj)] {
+		n, ok := obj.Pkg().Scope().Lookup(name).(*types.Const)
+		if ok && constant.Compare(trap, token.EQL, n.Val()) {
+			helper := f.g.p.packages["syscall"].types.Scope().Lookup(target).(*types.Func)
+			return helper, f.g.functionAt(helper, nil, id.Pos())
 		}
 	}
+	unsupported(id.Pos(), "unsupported Linux %s trap %s", qualified(obj), trap)
 	return f.instanceOf(fun)
 }
 

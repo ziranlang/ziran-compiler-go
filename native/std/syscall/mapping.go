@@ -19,8 +19,8 @@ const (
 	MAP_ANON      = MAP_ANONYMOUS
 )
 
-func mapMemory(fd int, offset int64, length, prot, flags int, result *unsafe.Pointer) int
-func unmapMemory(data []byte) int
+func mapMemory(hint unsafe.Pointer, fd int, offset int64, length, prot, flags int, result *unsafe.Pointer) int
+func unmapMemory(address unsafe.Pointer, size uintptr) int
 func protectMemory(data []byte, prot int) int
 
 // Only a complete mapping returned by Mmap may be passed to Munmap. Keep
@@ -35,7 +35,7 @@ func Mmap(fd int, offset int64, length, prot, flags int) ([]byte, error) {
 		return nil, EINVAL
 	}
 	var base unsafe.Pointer
-	if _, err := check(mapMemory(fd, offset, length, prot, flags, &base)); err != nil {
+	if _, err := check(mapMemory(nil, fd, offset, length, prot, flags, &base)); err != nil {
 		return nil, err
 	}
 	b := unsafe.Slice((*byte)(base), length)
@@ -58,7 +58,7 @@ func Munmap(data []byte) error {
 	if mappings.active[base] != len(data) {
 		return EINVAL
 	}
-	if _, err := check(unmapMemory(data)); err != nil {
+	if _, err := check(unmapMemory(unsafe.Pointer(base), uintptr(len(data)))); err != nil {
 		return err
 	}
 	delete(mappings.active, base)

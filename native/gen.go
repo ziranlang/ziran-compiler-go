@@ -318,7 +318,8 @@ func generate(p *program, main *pkg, header string, sources *sourceMap, callback
 	if used("Goexit") || reached("iter", "goexit") {
 		header = "#define GO_HAS_EXIT 1\n" + header
 	}
-	if reached("syscall", "mapMemory") || reached("syscall", "protectMemory") || reached("syscall", "unmapMemory") {
+	if reached("syscall", "remapMemory") || reached("syscall", "mapMemory") ||
+		reached("syscall", "protectMemory") || reached("syscall", "unmapMemory") {
 		header = "#define GO_HAS_MMAP 1\n" + header
 	}
 	if used("GOROOT") {
@@ -500,6 +501,9 @@ func (g *gen) function(object *types.Func, with map[*types.TypeParam]types.Type)
 // the function necessary, rather than the toolchain's declaration.
 func (g *gen) functionAt(object *types.Func, with map[*types.TypeParam]types.Type, pos token.Pos) string {
 	object = object.Origin()
+	if object.Pkg() != nil && object.Pkg().Path() == unixPackage && linuxTraps[qualified(object)] != nil {
+		unsupported(pos, "%s requires a supported constant trap", qualified(object))
+	}
 	for _, old := range g.instances[object] {
 		same := len(old.with) == len(with)
 		for p, t := range with {

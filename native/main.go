@@ -262,6 +262,11 @@ func (p *program) check(path string) (*types.Package, error) {
 			if item.Standard && path == "internal/syscall/unix" && (name == "at.go" || name == "fchmodat_linux.go" || name == "utimes.go") {
 				continue
 			}
+			// Match syscall's Linux descriptor, errno and mapping constants.
+			// Keep the selected source architecture's syscall numbers for lookup.
+			if path == unixPackage && name == "zerrors_linux_mips64le.go" {
+				name = "zerrors_linux_amd64.go"
+			}
 			if !filepath.IsAbs(name) {
 				name = filepath.Join(item.Dir, name)
 			}

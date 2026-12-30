@@ -72,12 +72,17 @@ reservations, cancellation, proxy requests and shutdown. The TLS test checks
 an ephemeral Ed25519 certificate with an isolated root pool and rejects a
 mismatched IP address. ZX has no validated FIPS mode.
 Requests to change enforcement through Go's runtime hooks fail explicitly.
-Direct `Syscall6` calls
+Direct `syscall.Syscall6` calls
 with constant `SYS_RECVMMSG` and `SYS_SENDMMSG` support scatter/gather batches.
 On ZX, single messages can carry `SCM_RIGHTS` for files and pipes. Socket and
 epoll descriptors cannot be passed. Go can encode and parse `Ucred` values,
 but ZX does not deliver credentials. Batched calls reject ancillary buffers
 and non-null receive timeouts with `ENOTSUP`.
+The `golang.org/x/sys/unix` adapter routes constant `Syscall` traps for
+`sendmsg`, `recvmsg` and `munmap` and `Syscall6` traps for `getsockopt`,
+`mmap` and `mremap` through those same C99 providers. The standalone module
+in `tests/portable-unix` exercises these wrappers with a Unix datagram pair
+and an anonymous mapping. Pass that directory to `gonative` as the package.
 Other raw traps and dynamic syscall numbers fail at compile time.
 On Linux, `os.StartProcess`
 uses `posix_spawn` with arguments, environment, working directory and descriptor
