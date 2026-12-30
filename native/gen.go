@@ -157,6 +157,13 @@ func generate(p *program, main *pkg, header string, sources *sourceMap, callback
 			g.linked[qualified(entry)] = body
 		}
 	}
+	// The portable target has no per-thread DIT state. Resolve the two
+	// runtime hooks to the selected toolchain's internal/runtime/sys bodies.
+	// crypto/subtle still tests sys.DITSupported before calling either.
+	links = append(links,
+		[3]string{"internal/runtime/sys", "EnableDIT", "crypto/subtle.setDITEnabled"},
+		[3]string{"internal/runtime/sys", "DisableDIT", "crypto/subtle.setDITDisabled"},
+	)
 	for _, link := range links {
 		dot := strings.LastIndexByte(link[2], '.')
 		if dot < 0 {
