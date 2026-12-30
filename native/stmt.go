@@ -669,6 +669,18 @@ func (f *fn) loop(s *ast.ForStmt, label string) {
 	if len(own) == 0 {
 		post = f.apart(step)
 	}
+	// An unbounded loop can otherwise monopolize the cooperative scheduler
+	// indefinitely, even when another goroutine has a timer ready to run.
+	poll := ""
+	if s.Cond == nil || f.info.Types[s.Cond].Value != nil && constant.BoolVal(f.info.Types[s.Cond].Value) {
+		poll = f.next("budget")
+		f.line("uint32_t %s = 0;", poll)
+	}
+	checkpoint := func() {
+		if poll != "" {
+			f.line("if ((++%s & 16383u) == 0 && (go_first || go_timer_count || go_poll_waiters || go_signal_event)) gort_runtime_Gosched();", poll)
+		}
+	}
 	if len(own) == 0 && len(post) <= 1 {
 		at.natural = true
 		third := strings.TrimSuffix(strings.Join(post, ""), ";")
@@ -679,6 +691,7 @@ func (f *fn) loop(s *ast.ForStmt, label string) {
 			f.out = append(f.out, test...)
 			f.line("if (!(%s)) break;", condition)
 		}
+		checkpoint()
 		f.repeat(at, s.Body.List)
 	} else {
 		f.line("for (;;) {")
@@ -686,6 +699,7 @@ func (f *fn) loop(s *ast.ForStmt, label string) {
 		if condition != "" {
 			f.line("if (!(%s)) break;", condition)
 		}
+		checkpoint()
 		f.line("{")
 		f.block(s.Body.List)
 		f.line("}")

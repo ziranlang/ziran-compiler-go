@@ -20,6 +20,7 @@ func inspect() {
 	a, more := walk.Next()
 	b, last := walk.Next()
 	end, _ := walk.Next()
+	fmt.Println(fn == runtime.FuncForPC(fn.Entry()), fn == a.Func)
 	fmt.Println(count, a.Function, a.Entry == fn.Entry(), more, b.Function, last, end.Function == "")
 	fmt.Println(runtime.Callers(0, nil), runtime.FuncForPC(0) == nil, runtime.Stack(nil, true))
 }

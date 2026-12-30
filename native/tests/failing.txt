@@ -6,7 +6,6 @@ fixedbugs/issue15002.go
 fixedbugs/issue15277.go
 fixedbugs/issue15281.go
 fixedbugs/issue16037_run.go
-fixedbugs/issue19182.go
 fixedbugs/issue22605.go
 fixedbugs/issue24491b.go
 fixedbugs/issue27518b.go
@@ -37,7 +36,6 @@ fixedbugs/issue8606b.go
 fixedbugs/issue9321.go
 heapsampling.go
 init1.go
-inline_literal.go
 mallocfin.go
 maplinear.go
 nilptr.go

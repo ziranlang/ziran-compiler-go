@@ -22,12 +22,21 @@ func traceInfo(pc uintptr) (name, file string, line int, entry uintptr)
 func tracePCs(skip int, pcs *uintptr, n int) int
 func traceStack(buf *byte, n int, all bool) int
 
+// All call sites in one function share the same *Func. The single-threaded
+// scheduler cannot switch during this lookup and insertion.
+var functions = make(map[uintptr]*Func)
+
 func FuncForPC(pc uintptr) *Func {
 	name, _, _, entry := traceInfo(pc)
 	if entry == 0 {
 		return nil
 	}
-	return &Func{name, entry}
+	if f := functions[entry]; f != nil {
+		return f
+	}
+	f := &Func{name, entry}
+	functions[entry] = f
+	return f
 }
 func (f *Func) Name() string {
 	if f == nil {
@@ -52,7 +61,10 @@ func (f *Frames) Next() (Frame, bool) {
 		f.pcs = f.pcs[1:]
 		name, file, line, entry := traceInfo(pc)
 		if entry != 0 {
-			return Frame{pc, &Func{name, entry}, name, file, line, entry}, len(f.pcs) > 0
+			for len(f.pcs) > 0 && FuncForPC(f.pcs[0]) == nil {
+				f.pcs = f.pcs[1:]
+			}
+			return Frame{pc, FuncForPC(entry), name, file, line, entry}, len(f.pcs) > 0
 		}
 	}
 	return Frame{}, false
