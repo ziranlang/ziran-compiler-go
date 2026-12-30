@@ -934,6 +934,38 @@ func (g *gen) global(v *types.Var) string {
 	return name
 }
 
+// Constant array literals cannot observe a partially initialized variable.
+// Write their elements into the zeroed global instead of putting an entire
+// copy of each lookup table on the startup goroutine's shadow stack.
+func (f *fn) initArray(v *types.Var, rhs ast.Expr) bool {
+	lit, ok := ast.Unparen(rhs).(*ast.CompositeLit)
+	if !ok || v.Name() == "_" || !types.Identical(v.Type(), f.t(lit)) {
+		return false
+	}
+	a, ok := under(v.Type()).(*types.Array)
+	if !ok {
+		return false
+	}
+	if _, ok := under(a.Elem()).(*types.Basic); !ok {
+		return false
+	}
+	for _, e := range lit.Elts {
+		if pair, ok := e.(*ast.KeyValueExpr); ok {
+			e = pair.Value
+		}
+		if f.info.Types[e].Value == nil {
+			return false
+		}
+	}
+	dest := f.g.global(v)
+	if int64(len(lit.Elts)) < a.Len() {
+		// Earlier initializers can write through an interface method.
+		f.line("go_zero(&%s, sizeof %s);", dest, dest)
+	}
+	f.compositeInto(lit, v.Type(), dest)
+	return true
+}
+
 func (g *gen) initializer(item *pkg, init *types.Initializer) string {
 	f := &fn{g: g, info: item.info, sig: types.NewSignatureType(nil, nil, nil, nil, nil, false),
 		names: map[types.Object]string{}, boxed: map[types.Object]bool{}}
@@ -945,11 +977,13 @@ func (g *gen) initializer(item *pkg, init *types.Initializer) string {
 	}
 	if len(init.Lhs) == 1 {
 		v := init.Lhs[0]
-		value := f.convert(f.expr(init.Rhs), f.t(init.Rhs), v.Type())
-		if v.Name() != "_" {
-			f.line("%s = %s;", g.global(v), value)
-		} else {
-			f.line("(void)%s;", value)
+		if !f.initArray(v, init.Rhs) {
+			value := f.convert(f.expr(init.Rhs), f.t(init.Rhs), v.Type())
+			if v.Name() != "_" {
+				f.line("%s = %s;", g.global(v), value)
+			} else {
+				f.line("(void)%s;", value)
+			}
 		}
 	} else {
 		results := f.t(init.Rhs).(*types.Tuple)

@@ -3845,6 +3845,12 @@ static uint64_t gort_net_runtime_rand(void) {
 
 #define gort_crypto_internal_sysrand_fill(b) go_fill_random((b).p, (b).n)
 
+/* Go's crypto/internal/boring/sig/sig_other.s defines StandardCrypto as
+ * a bare return on non-amd64 targets. Only the amd64 Go assembler emits
+ * an instruction signature for binary inspection. ZX has no such encoding. */
+static void gort_crypto_internal_boring_sig_StandardCrypto(void) {
+}
+
 /* The approved-service marks of Go's cryptography. */
 static uint8_t go_indicator;
 #define gort_crypto_internal_fips140_getIndicator() go_indicator
