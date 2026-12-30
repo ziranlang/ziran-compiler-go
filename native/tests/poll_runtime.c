@@ -20,6 +20,39 @@ static int pair[2];
 static uint64_t reader;
 static GoFunc start = {1}, waiter = {3}, writer = {4}, closer = {5}, timeout = {6};
 
+#ifndef GO_ON_ZX
+#include <sys/wait.h>
+
+static void check_broken_pipe(int fd) {
+  const uint8_t byte = 1;
+  assert(go_write_file(fd, &byte, 1) == -EPIPE);
+  assert(!go_signals[SIGPIPE]);
+  gort_os_signal_signal_enable(SIGPIPE);
+  assert(go_write_file(fd, &byte, 1) == -EPIPE);
+  assert(go_signals[SIGPIPE]);
+  gort_os_signal_signal_ignore(SIGPIPE);
+  assert(go_write_file(fd, &byte, 1) == -EPIPE);
+  assert(!go_signals[SIGPIPE]);
+  gort_os_signal_signal_disable(SIGPIPE);
+  assert(go_write_file(fd, &byte, 1) == -EPIPE);
+
+  for (int stream = 1; stream <= 2; stream++) {
+    pid_t child = fork();
+    assert(child >= 0);
+    if (!child) {
+      assert(dup2(fd, stream) == stream);
+      go_write_file(stream, &byte, 1);
+      go_flush();
+      fflush(stdout);
+      _exit(1);
+    }
+    int status;
+    assert(waitpid(child, &status, 0) == child);
+    assert(WIFSIGNALED(status) && WTERMSIG(status) == SIGPIPE);
+  }
+}
+#endif
+
 static void go_call_plain(GoCode code, void *env) {
   if (code == 3) {
     gort_internal_poll_runtime_Semacquire(&key);
@@ -58,6 +91,9 @@ static void go_call_plain(GoCode code, void *env) {
   assert(!fstat(pair[0], &a) && !fstat(pair[1], &b));
   assert(S_ISFIFO(a.st_mode) && a.st_ino && a.st_ino == b.st_ino);
   close(pair[0]);
+#ifndef GO_ON_ZX
+  check_broken_pipe(pair[1]);
+#endif
   close(pair[1]);
   assert(socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, pair) == 0);
   assert(!fstat(pair[0], &a) && !fstat(pair[1], &b));
@@ -83,12 +119,18 @@ static void go_call_plain(GoCode code, void *env) {
   assert(gort_internal_poll_runtime_pollReset(reader, 'w') == 1);
   gort_internal_poll_runtime_pollClose(reader);
   close(pair[0]);
+#ifndef GO_ON_ZX
+  check_broken_pipe(pair[1]);
+#endif
   close(pair[1]);
   assert(!go_poll_waiters && !go_poll_count);
   puts("poll readiness, deadline, close and semaphore checks passed");
 }
 
 int main(void) {
+#ifndef GO_ON_ZX
+  signal(SIGPIPE, SIG_DFL);
+#endif
   go_schedule(&start);
   return 0;
 }

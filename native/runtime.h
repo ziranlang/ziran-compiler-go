@@ -1586,6 +1586,44 @@ static int64_t gort_syscall_mapMemory(int64_t fd, int64_t offset, int64_t length
   go_or_error(mprotect((b).p, (size_t)(b).n, (int)(prot)))
 #endif
 
+#ifdef GO_ON_ZX
+#define GO_TRANSFER(fd, call) go_or_error(call)
+#else
+/* Host goroutines share one thread. Suppress the default SIGPIPE only during
+ * a non-standard descriptor transfer. Notify and Ignore replace this handler,
+ * and Stop restores it. A caught disposition also resets on exec. */
+static volatile sig_atomic_t go_pipe_transfer;
+
+static void go_broken_pipe(int n) {
+  if (!go_pipe_transfer) {
+    signal(n, SIG_DFL);
+    raise(n);
+  }
+}
+
+static void go_install_pipe_handler(void) {
+  struct sigaction action = {0};
+  if (sigaction(SIGPIPE, NULL, &action)) {
+    go_fatal("cannot inspect SIGPIPE disposition");
+  }
+  if (action.sa_handler == SIG_DFL) {
+    action.sa_handler = go_broken_pipe;
+    action.sa_flags = SA_RESTART;
+    if (sigaction(SIGPIPE, &action, NULL)) {
+      go_fatal("cannot install SIGPIPE handler");
+    }
+  }
+}
+
+static int64_t go_end_transfer(int64_t result) {
+  go_pipe_transfer = 0;
+  return go_or_error(result);
+}
+
+#define GO_TRANSFER(fd, call)                                                          \
+  (go_pipe_transfer = (fd) != 1 && (fd) != 2, go_end_transfer(call))
+#endif
+
 /* Standard output is collected and written before anything else can be seen. */
 static int64_t go_write_file(int64_t fd, const uint8_t *p, int64_t n) {
   if (fd == 1) {
@@ -1593,7 +1631,7 @@ static int64_t go_write_file(int64_t fd, const uint8_t *p, int64_t n) {
     return n;
   }
   go_flush();
-  return go_or_error(write((int)fd, p, (size_t)n));
+  return GO_TRANSFER(fd, write((int)fd, p, (size_t)n));
 }
 
 static int64_t go_read_file(int64_t fd, uint8_t *p, int64_t n) {
@@ -1692,7 +1730,7 @@ static int64_t gort_syscall_sendfile(int64_t out, int64_t in, int64_t *offset,
     return -EINVAL;
   }
   size_t n = count > 0x7ffff000 ? 0x7ffff000 : (size_t)count;
-  return go_or_error(sendfile((int)out, (int)in, offset, n));
+  return GO_TRANSFER(out, sendfile((int)out, (int)in, offset, n));
 }
 
 #ifndef GO_ON_ZX
@@ -1704,7 +1742,7 @@ static int64_t gort_syscall_splice(int64_t in, int64_t *from, int64_t out, int64
     return -EINVAL;
   }
   size_t n = count > 0x7ffff000 ? 0x7ffff000 : (size_t)count;
-  return go_or_error(splice((int)in, from, (int)out, to, n, (unsigned)flags));
+  return GO_TRANSFER(out, splice((int)in, from, (int)out, to, n, (unsigned)flags));
 }
 
 #define gort_syscall_accessAt(fd, path, mode, flags)                                   \
@@ -1770,11 +1808,12 @@ extern int accept4(int, struct sockaddr *, socklen_t *, int);
  * the original payload buffers, including gather writes and scatter reads. */
 #ifndef GO_ON_ZX
 #define gort_syscall_transferMessage(send, fd, msg, flags)                             \
-  go_or_error((send) ? sendmsg((int)(fd), (const struct msghdr *)(msg), (int)(flags))  \
+  GO_TRANSFER((send) ? (fd) : 1,                                                       \
+              (send) ? sendmsg((int)(fd), (const struct msghdr *)(msg), (int)(flags))  \
                      : recvmsg((int)(fd), (struct msghdr *)(msg), (int)(flags)))
 #define gort_syscall_transferBatch(send, fd, vec, n, flags)                            \
-  go_or_error(syscall((send) ? SYS_sendmmsg : SYS_recvmmsg, (int)(fd), (vec), (n),     \
-                      (int)(flags), NULL))
+  GO_TRANSFER((send) ? (fd) : 1, syscall((send) ? SYS_sendmmsg : SYS_recvmmsg,         \
+                                         (int)(fd), (vec), (n), (int)(flags), NULL))
 #else
 typedef struct {
   void *base;
@@ -1971,8 +2010,8 @@ done:
   go_or_error(recvfrom((int)(fd), (b).p, (size_t)(b).n, (int)(flags),                  \
                        (struct sockaddr *)(addr), (socklen_t *)(len)))
 #define gort_syscall_sendTo(fd, b, flags, addr, len)                                   \
-  go_or_error(sendto((int)(fd), (b).p, (size_t)(b).n, (int)(flags),                    \
-                     (const struct sockaddr *)(addr), (socklen_t)(len)))
+  GO_TRANSFER(fd, sendto((int)(fd), (b).p, (size_t)(b).n, (int)(flags),                \
+                         (const struct sockaddr *)(addr), (socklen_t)(len)))
 #define gort_syscall_bindAddress(fd, ptr, len)                                         \
   go_or_error(bind((int)(fd), (const struct sockaddr *)(ptr), (socklen_t)(len)))
 #define gort_syscall_connectAddress(fd, ptr, len)                                      \
@@ -3203,6 +3242,7 @@ static void go_schedule(GoFunc *start) {
       setting ? go_trace_detail(GO_TEXT(setting, strlen(setting))) : GO_TRACE_SINGLE;
 #endif
 #ifndef GO_ON_ZX
+  go_install_pipe_handler();
   go_scheduler_top = (uintptr_t)__builtin_frame_address(0);
 #endif
   go_start(start);
