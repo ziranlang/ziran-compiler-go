@@ -20,8 +20,10 @@ go build -o gonative .
 - `json.go` emits typed `encoding/json` calls for plain records with string,
   integer, boolean and simple slice fields. Encoding reserves space for the
   minimum output size. The compiler derives ASCII escapes from Go's encoder.
-  Go's `jsonwire` quotes non-ASCII strings. For a nil slice of records, `json.h`
-  checks compact JSON with the exact field order before allocating the result.
+  Within one call, consecutive uses of the same immutable string storage and
+  length can reuse the quoted bytes. Go's `jsonwire` quotes non-ASCII strings.
+  For a nil slice of records, `json.h` checks compact JSON with the exact
+  field order before allocating the result.
   It validates plain UTF-8 directly and uses `jsonwire` to parse escapes and
   replace invalid UTF-8.
   A destination passed through `any` can reuse a generated decoder when its
@@ -124,7 +126,8 @@ ratio below one means less time in the ZX build. These measurements exclude
 build and startup time. They cover individual operations, not server throughput.
 
 `python3 tests/benchmark.py --json` compares 1,000 compact records containing
-plain text, UTF-8 or JSON escapes. It times encoding and decoding, including a
+plain text, UTF-8 or JSON escapes. It covers repeated and distinct escaped
+strings. It times encoding and decoding, including a
 separate call through an `any` destination. It checks every decoded field.
 
 `python3 tests/benchmark.py --ed25519` measures 64 signatures, 64 verifications

@@ -16,6 +16,24 @@ static void go_json_append(GoBytes *b, const char *text, int64_t n) {
   b->n += n;
 }
 
+/* Go strings are immutable. Within a single Marshal, consecutive uses of
+ * the same string storage and length can share the quoting work. Keep an
+ * offset so output growth between fields never leaves a dangling pointer. */
+typedef struct {
+  GoString value;
+  int64_t start, size;
+} GoJSONQuote;
+
+static inline bool go_json_repeat(GoBytes *b, GoString value, GoJSONQuote previous) {
+  if (!previous.size || value.p != previous.value.p || value.n != previous.value.n ||
+      previous.size > b->c - b->n) {
+    return false;
+  }
+  go_copy(b->p + b->n, b->p + previous.start, previous.size);
+  b->n += previous.size;
+  return true;
+}
+
 static bool go_json_ascii(GoBytes *b, GoString value, const char *escapes) {
   static const char hex[] = "0123456789abcdef";
   // Only commit the length for a complete ASCII string. The Go encoder

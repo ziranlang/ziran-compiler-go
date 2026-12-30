@@ -153,6 +153,14 @@ func checkASCII() {
 	}
 	rows[129].Text = "before\n水after"
 	rows[130].Text = "<\xff>"
+	const shared = "水\n<&>\""
+	for i := 131; i < len(rows); i++ {
+		rows[i].Text = shared
+	}
+	rows[141].Text = shared[:3]
+	rows[142].Text = shared[:3]
+	rows[143].Text = ""
+	rows[144].Text = ""
 	encoded, err := json.Marshal(rows)
 	if err != nil {
 		panic(err)

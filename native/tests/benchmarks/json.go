@@ -18,11 +18,13 @@ func measure(name, text string) {
 	rows := make([]record, 1000)
 	for i := range rows {
 		rows[i] = record{i, text}
+		if name == "distinct" {
+			rows[i].Text = fmt.Sprintf("%s%d", text, i)
+		}
 	}
 	var encoded []byte
 	var decoded []record
-	// Keep a call with a dynamic destination to compare against the full
-	// encoding/json decoder in the same executable.
+	// Exercise dispatch through a dynamic destination as well as the direct call.
 	for _, op := range []string{"encode", "decode", "dynamic"} {
 		best := time.Hour
 		for range 5 {
@@ -61,4 +63,5 @@ func main() {
 	measure("plain", "cafeteria by the river")
 	measure("utf8", "café del río 水 🌊")
 	measure("escapes", "line 1\n\"line 2\" <&>\\")
+	measure("distinct", "line 1\n\"line 2\" <&>\\")
 }

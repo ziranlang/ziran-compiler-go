@@ -132,6 +132,7 @@ func (g *gen) jsonCall(fn *types.Func, original string, t types.Type) string {
 	emit("%s {", head)
 	emit("  const %s *src = input.data;", g.c(t))
 	emit("  GoBytes b = {0};")
+	emit("  GoJSONQuote previous = {0};")
 	if array {
 		emit("  if (!src->p) {")
 		put("null")
@@ -198,7 +199,8 @@ func (g *gen) jsonCall(fn *types.Func, original string, t types.Type) string {
 			textField := info&types.IsString != 0
 			if textField {
 				g.jsonASCII()
-				emit("  if (!go_json_ascii(&b, %s, go_json_escapes)) {", value)
+				emit("  int64_t start = b.n;")
+				emit("  if (!go_json_repeat(&b, %s, previous) && !go_json_ascii(&b, %s, go_json_escapes)) {", value, value)
 			}
 			emit("  %s dst = {b.p,b.n,b.c};", bytes)
 			if textField {
@@ -219,6 +221,7 @@ func (g *gen) jsonCall(fn *types.Func, original string, t types.Type) string {
 			emit("  b = (GoBytes){dst.p,dst.n,dst.c};")
 			if textField {
 				emit("  }")
+				emit("  previous = (GoJSONQuote){%s,start,b.n-start};", value)
 			}
 		}
 		if isList {
