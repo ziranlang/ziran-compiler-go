@@ -555,8 +555,8 @@ func (g *gen) define(out *strings.Builder, r *ctype) {
 }
 
 // subst replaces type parameters inside T.
-func subst(t types.Type, with map[*types.TypeParam]types.Type) types.Type {
-	if len(with) == 0 || t == nil {
+func subst(t types.Type, with bindings) types.Type {
+	if len(with.args) == 0 && len(with.locals) == 0 || t == nil {
 		return t
 	}
 	list := func(tuple *types.Tuple) *types.Tuple {
@@ -571,7 +571,7 @@ func subst(t types.Type, with map[*types.TypeParam]types.Type) types.Type {
 	case *types.Alias:
 		return subst(types.Unalias(u), with)
 	case *types.TypeParam:
-		if to := with[u]; to != nil {
+		if to := with.args[u]; to != nil {
 			return to
 		}
 	case *types.Pointer:
@@ -608,6 +608,9 @@ func subst(t types.Type, with map[*types.TypeParam]types.Type) types.Type {
 		}
 		return types.NewInterfaceType(methods, embedded).Complete()
 	case *types.Named:
+		if local := with.locals[u.Origin()]; local != nil {
+			return local.instantiate(u, with)
+		}
 		if args := u.TypeArgs(); args.Len() > 0 {
 			next := make([]types.Type, args.Len())
 			for i := range next {

@@ -12,6 +12,11 @@ func long(p *types.Package) string  { return p.Path() }
 // spell writes T the way package reflect does, with aliases resolved, so that
 // identical types always have the same spelling.
 func spell(t types.Type, home func(*types.Package) string) string {
+	return typeSpelling(t, home, false)
+}
+
+func typeSpelling(t types.Type, home func(*types.Package) string, argument bool) string {
+	spell := func(t types.Type, home func(*types.Package) string) string { return typeSpelling(t, home, argument) }
 	list := func(tuple *types.Tuple, dots bool) string {
 		parts := make([]string, tuple.Len())
 		for i := range parts {
@@ -46,6 +51,10 @@ func spell(t types.Type, home func(*types.Package) string) string {
 		return u.Name()
 	case *types.Named:
 		name := u.Obj().Name()
+		// Go exposes the declaration number only inside a type argument.
+		if !argument && strings.LastIndex(name, "·") > strings.LastIndex(name, "]") {
+			name = name[:strings.LastIndex(name, "·")]
+		}
 		if u.Obj().Pkg() != nil {
 			if place := home(u.Obj().Pkg()); place != "" {
 				name = place + "." + name
@@ -54,7 +63,7 @@ func spell(t types.Type, home func(*types.Package) string) string {
 		if args := u.TypeArgs(); args.Len() > 0 {
 			parts := make([]string, args.Len())
 			for i := range parts {
-				parts[i] = spell(args.At(i), long)
+				parts[i] = typeSpelling(args.At(i), long, true)
 			}
 			name += "[" + strings.Join(parts, ",") + "]"
 		}

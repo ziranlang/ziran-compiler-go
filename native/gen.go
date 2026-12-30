@@ -36,6 +36,7 @@ type gen struct {
 	makeCallback    string
 	jsonCalls       map[string]string
 	called          map[string]bool // Method names called through interfaces.
+	localDefs       map[*types.Func][]localDef
 	declared        map[*types.Func]*ast.FuncDecl
 	home            map[*types.Package]*pkg
 	linked          map[string]*types.Func // Bodies given to other packages by go:linkname.
@@ -63,7 +64,7 @@ type fn struct {
 
 	g        *gen
 	info     *types.Info
-	with     map[*types.TypeParam]types.Type
+	with     bindings
 	sig      *types.Signature
 	names    map[types.Object]string
 	boxed    map[types.Object]bool // See findBoxed.
@@ -104,7 +105,7 @@ func compile(p *program, main *pkg, header string) []byte {
 }
 
 func generate(p *program, main *pkg, header string, sources *sourceMap) []byte {
-	g := &gen{p: p, sources: sources, records: map[string][]*ctype{}, descriptors: map[string][]*ctype{},
+	g := &gen{p: p, localDefs: map[*types.Func][]localDef{}, sources: sources, records: map[string][]*ctype{}, descriptors: map[string][]*ctype{},
 		wrappers: map[wrapperKey]string{}, shapes: map[string]*shape{}, called: map[string]bool{}, declared: map[*types.Func]*ast.FuncDecl{},
 		home: map[*types.Package]*pkg{}, linked: map[string]*types.Func{}, instances: map[*types.Func][]*instance{},
 		globals: map[*types.Var]string{}, values: map[string]string{},
@@ -112,6 +113,7 @@ func generate(p *program, main *pkg, header string, sources *sourceMap) []byte {
 	var links [][3]string // Package, its name, the name elsewhere.
 	for _, item := range p.order {
 		g.home[item.types] = item
+		g.indexLocalTypes(item)
 		for _, file := range item.files {
 			for _, decl := range file.Decls {
 				if f, ok := decl.(*ast.FuncDecl); ok {
@@ -490,10 +492,10 @@ func qualified(object *types.Func) string {
 }
 
 func (g *gen) head(made *instance, sig *types.Signature) string {
-	plainSig := subst(types.NewSignatureType(nil, nil, nil, sig.Params(), sig.Results(), sig.Variadic()), made.with).(*types.Signature)
+	plainSig := subst(types.NewSignatureType(nil, nil, nil, sig.Params(), sig.Results(), sig.Variadic()), bindings{args: made.with}).(*types.Signature)
 	var params []string
 	if r := sig.Recv(); r != nil {
-		params = append(params, g.c(subst(r.Type(), made.with))+" p_recv")
+		params = append(params, g.c(subst(r.Type(), bindings{args: made.with}))+" p_recv")
 	}
 	for i := range plainSig.Params().Len() {
 		params = append(params, fmt.Sprintf("%s p%d", g.c(plainSig.Params().At(i).Type()), i))
@@ -516,7 +518,7 @@ func (g *gen) emit(made *instance) {
 		}
 	}()
 	decl, sig := g.declared[made.fn], made.fn.Signature()
-	f := &fn{g: g, info: g.home[made.fn.Pkg()].info, with: made.with, sig: sig,
+	f := &fn{g: g, info: g.home[made.fn.Pkg()].info, with: g.bind(made), sig: sig,
 		names: map[types.Object]string{}, boxed: map[types.Object]bool{}}
 	if g.sources != nil {
 		f.traceStart(made.name, functionName(made.fn), decl.Pos())

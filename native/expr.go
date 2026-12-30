@@ -522,7 +522,7 @@ func (f *fn) method(e *ast.SelectorExpr, sig *types.Signature) string {
 
 // path is the field path of S, looked up again when type parameters differ.
 func (f *fn) path(s *types.Selection, e *ast.SelectorExpr) []int {
-	if len(f.with) == 0 {
+	if len(f.with.args) == 0 {
 		return s.Index()
 	}
 	_, index, _ := types.LookupFieldOrMethod(f.t(e.X), true, s.Obj().Pkg(), s.Obj().Name())

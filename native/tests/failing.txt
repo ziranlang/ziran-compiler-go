@@ -30,4 +30,3 @@ stackobj3.go
 stackobj.go
 tinyfin.go
 typeparam/chans.go
-typeparam/nested.go
