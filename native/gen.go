@@ -832,6 +832,15 @@ func pointerless(t types.Type) bool {
 		return u.Kind() != types.UnsafePointer && u.Info()&types.IsString == 0
 	case *types.Array:
 		return pointerless(u.Elem())
+	case *types.Tuple:
+		// Multiple results occupy one temporary. It only needs clearing
+		// when at least one result can keep a heap object alive.
+		for i := range u.Len() {
+			if !pointerless(u.At(i).Type()) {
+				return false
+			}
+		}
+		return true
 	case *types.Struct:
 		for i := range u.NumFields() {
 			if !pointerless(u.Field(i).Type()) {
