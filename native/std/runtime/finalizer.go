@@ -54,3 +54,44 @@ func AddCleanup[T, S any](p *T, f func(S), arg S) Cleanup {
 	}
 	return Cleanup{watch(p, func() { f(arg) }, true, runCallbacks)}
 }
+
+// Pinner retains references to Go heap objects. The collector never moves
+// objects, so a strong reference also keeps the original address stable.
+// Sharing the reference list lets unpinning clear every entry at once.
+type Pinner struct{ state *pinList }
+type pinList struct{ refs []unsafe.Pointer }
+
+func inHeap(ptr unsafe.Pointer) bool
+
+func checkPins(list *pinList) {
+	if len(list.refs) != 0 {
+		panic(errorString("runtime error: runtime.Pinner: found leaking pinned pointer; forgot to call Unpin()?"))
+	}
+}
+
+func (p *Pinner) Pin(pointer any) {
+	v := reflectlite.ValueOf(pointer)
+	if !v.IsValid() {
+		panic(errorString("runtime error: runtime.Pinner: argument is nil"))
+	}
+	if v.Kind() != reflectlite.Pointer && v.Kind() != reflectlite.UnsafePointer {
+		panic(errorString("runtime error: runtime.Pinner: argument is not a pointer: " + v.Type().String()))
+	}
+	ptr := v.UnsafePointer()
+	if !inHeap(ptr) {
+		return
+	}
+	if p.state == nil {
+		p.state = new(pinList)
+		SetFinalizer(p.state, checkPins)
+	}
+	p.state.refs = append(p.state.refs, ptr)
+}
+
+func (p *Pinner) Unpin() {
+	if p.state != nil {
+		// A conservative scan sees the entire backing array, even past len.
+		clear(p.state.refs)
+		p.state.refs = p.state.refs[:0]
+	}
+}

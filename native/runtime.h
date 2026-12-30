@@ -3250,6 +3250,13 @@ static GoCallback *go_watchers[GO_CALLBACK_BUCKETS], *go_pending, *go_pending_la
 static uint64_t go_callback_id;
 static GoFunc *go_callback_entry;
 
+/* A pointer to any byte within a Go allocation keeps its span slot live.
+ * Static and foreign storage do not need pinning. */
+static bool gort_runtime_inHeap(void *ptr) {
+  uintptr_t offset = (uintptr_t)ptr - GO_HEAP_BASE;
+  return ptr && go_pages && offset <= UINT32_MAX && go_pages[offset >> GO_PAGE_BITS];
+}
+
 static uint64_t gort_runtime_watch(GoAny obj, GoAny fn, bool cleanup, GoFunc *worker) {
   uintptr_t offset = (uintptr_t)obj.data - GO_HEAP_BASE;
   if (!obj.data || !go_pages || offset > UINT32_MAX) {
