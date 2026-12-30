@@ -27,10 +27,14 @@ static void sequence_helpers(Parser *p) {
       "mid=Math.floor((l+r)/2);if(test(mid))r=mid;else l=mid+1;}return l;}"
       "function $swap(a:any,i:number,j:number):void{const "
       "x=$read(a,i);$store(a,i,$read(a,j));$store(a,j,x);}"
+      /* sort.SearchFloat64s uses >= even for NaN. slices.BinarySearch instead
+       * uses the total ordering implemented by $compare. */
+      "function $sortSearch(a:any,x:any):number{return "
+      "$lowerBound(a.length,(i:number)=>$read(a,i)>=x);}"
       "function "
       "$sortable(a:any):any{a.$go_Len=()=>a.length;a.$go_Less=(i:number,j:number)=>$"
       "compare($read(a,i),$read(a,j))<0;a.$go_Swap=(i:number,j:number)=>$swap(a,i,j);"
-      "return a;}"
+      "a.$go_Sort=()=>$sort(a);a.$go_Search=(x:any)=>$sortSearch(a,x);return a;}"
       "function $ordered(a:any,less:any):boolean{const "
       "n=a.$go_Len?a.$go_Len():a.length;"
       "for(let i=n-1;i>0;i--)if(less(i,i-1))return false;return true;}"
