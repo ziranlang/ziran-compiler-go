@@ -1141,12 +1141,13 @@ func (f *fn) rangeFunction(s *ast.RangeStmt, over *types.Signature, label string
 	source := f.tmp(over, f.expr(s.X))
 	name, env := f.next("body"), f.next("env")
 	inner := &fn{g: f.g, info: f.info, with: f.with, sig: f.sig, names: map[types.Object]string{}, boxed: f.boxed,
-		named: f.named, over: &yields{}, frame: "env->frame", scopes: []*scope{{label: label, loop: true, body: true}}}
+		named: f.named, over: &yields{}, scopes: []*scope{{label: label, loop: true, body: true}}}
 	fields, stores := f.captured(inner, s, env)
 	exit := f.next("exit")
 	f.line("int32_t *%s = go_new(4);", exit)
 	fields, stores = append(fields, "int32_t *exit;"), append(stores, fmt.Sprintf("%s->exit = %s;", env, exit))
 	if f.frame != "" {
+		inner.frame = "env->frame"
 		fields, stores = append(fields, "GoFrame *frame;"), append(stores, fmt.Sprintf("%s->frame = %s;", env, f.frame))
 	}
 	if f.called != "" {

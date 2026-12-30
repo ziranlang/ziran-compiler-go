@@ -70,7 +70,33 @@ func pull() {
 	}()
 	println(<-done)
 }
+
+func nested() (int, int) {
+	for i := range sequence {
+		for j := range sequence {
+			if i+j == 5 {
+				return i, j
+			}
+		}
+	}
+	return -1, -1
+}
+
+func nestedDefers() (count int) {
+	for i := range sequence {
+		for j := range sequence {
+			defer func() { count += i + j }()
+			if i+j == 5 {
+				return
+			}
+		}
+	}
+	return
+}
+
 func main() {
+	i, j := nested()
+	println(i, j, nestedDefers())
 	a := [4]int{1, 2, 3, 4}
 	v := reflect.ValueOf(&a).Elem().Slice3(1, 2, 3)
 	v.Index(0).SetInt(7)
