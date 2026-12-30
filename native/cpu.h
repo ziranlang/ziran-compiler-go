@@ -47,8 +47,17 @@ static void gort_runtime_SetCPUProfileRate(int64_t hz) {
   go_cpu.count = 1;
 }
 
-static inline void go_cpu_poll(void) {
-  if (!go_cpu.period || (++go_cpu.ticks & 255)) {
+/* Most programs that link the profiler never start it. Keep the disabled
+ * path at the trace site so the interpreter can skip the call entirely. */
+#define go_cpu_poll()                                                                  \
+  do {                                                                                 \
+    if (go_cpu.period) {                                                               \
+      go_cpu_sample();                                                                 \
+    }                                                                                  \
+  } while (0)
+
+static void go_cpu_sample(void) {
+  if (++go_cpu.ticks & 255) {
     return;
   }
   uint64_t now = go_cpu_time();
