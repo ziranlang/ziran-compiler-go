@@ -12,8 +12,8 @@ import (
 
 // syscall clients often define wrappers for many more system calls than a
 // program uses. Type-check those wrappers against the installed Go signatures.
-// Keep these declarations out of item.files: they have no implementation on
-// ZX, so reaching one must fail in gen.function, never emit a runtime call.
+// Keep signature-only declarations out of item.files. Reaching an operation
+// without a ZX implementation must fail at compile time.
 func (p *program) syscallSignatures(item *pkg) ([]*ast.File, error) {
 	// These records and interfaces have no platform implementation of their
 	// own. Use the declarations from the same toolchain as their callers.
@@ -48,6 +48,12 @@ func (p *program) syscallSignatures(item *pkg) ([]*ast.File, error) {
 	}
 	files := append([]*ast.File(nil), item.files...)
 	for _, name := range item.GoFiles {
+		// listEnv selects portable Go algorithms. The C99 provider uses
+		// Linux amd64 numbers for flags, errno and signals. Import their
+		// names and text tables together from that ABI.
+		if strings.HasPrefix(name, "zerrors_linux_") {
+			name = "zerrors_linux_amd64.go"
+		}
 		file, err := parser.ParseFile(p.fset, filepath.Join(item.Dir, name), nil, parser.SkipObjectResolution)
 		if err != nil {
 			return nil, err
@@ -57,11 +63,14 @@ func (p *program) syscallSignatures(item *pkg) ([]*ast.File, error) {
 			if group, ok := d.(*ast.GenDecl); ok {
 				if selectSyscallData(group, records) {
 					declarations = append(declarations, group)
+					if group.Tok == token.VAR {
+						implemented = append(implemented, group)
+					}
 				}
 				continue
 			}
 			fn, ok := d.(*ast.FuncDecl)
-			if ok && fn.Body != nil && socketFunction(fn) {
+			if ok && fn.Body != nil && portableSyscall(fn) {
 				declarations = append(declarations, fn)
 				implemented = append(implemented, fn)
 				continue
@@ -76,19 +85,16 @@ func (p *program) syscallSignatures(item *pkg) ([]*ast.File, error) {
 			declarations = append(declarations, fn)
 		}
 		if len(declarations) != 0 {
-			// Only address and message codecs have bodies. Keep signature-only
-			// functions invisible to the code generator.
 			if len(implemented) > 0 {
 				item.files = append(item.files, &ast.File{Name: file.Name, Decls: implemented})
+			}
+			file.Imports = syscallImports(file.Imports, declarations)
+			if len(file.Imports) > 0 {
+				group := &ast.GenDecl{Tok: token.IMPORT}
 				for _, imp := range file.Imports {
-					if imp.Path.Value == `"unsafe"` || (name == "sockcmsg_unix_other.go" && imp.Path.Value == `"runtime"`) {
-						declarations = append([]ast.Decl{&ast.GenDecl{Tok: token.IMPORT, Specs: []ast.Spec{imp}}}, declarations...)
-						file.Imports = []*ast.ImportSpec{imp}
-						break
-					}
+					group.Specs = append(group.Specs, imp)
 				}
-			} else {
-				file.Imports = nil
+				declarations = append([]ast.Decl{group}, declarations...)
 			}
 			file.Decls = declarations
 			files = append(files, file)
@@ -97,22 +103,66 @@ func (p *program) syscallSignatures(item *pkg) ([]*ast.File, error) {
 	return files, nil
 }
 
-// Use Go's own byte ordering, port validation, Unix name handling and
-// address decoding. Only the calls that consume the raw buffers belong in C.
-func socketFunction(fn *ast.FuncDecl) bool {
+// Retain imports referenced by selected declarations, including aliases
+// such as errorspkg. Other declarations use host-only packages.
+func syscallImports(imports []*ast.ImportSpec, declarations []ast.Decl) []*ast.ImportSpec {
+	if len(imports) == 0 {
+		return nil
+	}
+	used := make(map[string]bool)
+	for _, decl := range declarations {
+		ast.Inspect(decl, func(n ast.Node) bool {
+			if sel, ok := n.(*ast.SelectorExpr); ok {
+				if id, ok := sel.X.(*ast.Ident); ok {
+					used[id.Name] = true
+				}
+			}
+			return true
+		})
+	}
+	var selected []*ast.ImportSpec
+	for _, imp := range imports {
+		local := filepath.Base(strings.Trim(imp.Path.Value, `"`))
+		if imp.Name != nil {
+			local = imp.Name.Name
+		}
+		if used[local] {
+			selected = append(selected, imp)
+		}
+	}
+	return selected
+}
+
+// Use the installed Go implementation for conversions and buffer codecs.
+// Only the calls that consume the raw buffers belong in C.
+func portableSyscall(fn *ast.FuncDecl) bool {
 	if fn.Recv != nil {
 		if fn.Name.Name == "sockaddr" || fn.Name.Name == "SetControllen" {
 			return true
+		}
+		if typ, ok := fn.Recv.List[0].Type.(*ast.Ident); ok {
+			switch typ.Name {
+			case "Errno":
+				return fn.Name.Name == "Error" || fn.Name.Name == "Is" || fn.Name.Name == "Timeout" || fn.Name.Name == "Temporary"
+			case "Signal":
+				return fn.Name.Name == "String" || fn.Name.Name == "Signal"
+			}
 		}
 		ptr, ok := fn.Recv.List[0].Type.(*ast.StarExpr)
 		if !ok {
 			return false
 		}
 		typ, ok := ptr.X.(*ast.Ident)
+		if ok && (typ.Name == "Timespec" || typ.Name == "Timeval") {
+			return fn.Name.Name == "Unix" || fn.Name.Name == "Nano"
+		}
 		return ok && typ.Name == "Cmsghdr" && (fn.Name.Name == "SetLen" || fn.Name.Name == "data")
 	}
 	switch fn.Name.Name {
-	case "CmsgLen", "CmsgSpace", "cmsgAlignOf", "ParseSocketControlMessage", "socketControlMessageHeaderAndData",
+	case "StringBytePtr", "StringByteSlice", "BytePtrFromString", "ByteSliceFromString", "StringSlicePtr", "SlicePtrFromStrings",
+		"TimespecToNsec", "TimevalToNsec", "NsecToTimespec", "NsecToTimeval", "setTimespec", "setTimeval",
+		"ParseDirent", "readInt", "readIntLE", "readIntBE", "direntIno", "direntNamlen", "direntReclen", "ReadDirent",
+		"CmsgLen", "CmsgSpace", "cmsgAlignOf", "ParseSocketControlMessage", "socketControlMessageHeaderAndData",
 		"UnixRights", "ParseUnixRights", "UnixCredentials", "ParseUnixCredentials",
 		"Sendmsg", "SendmsgN", "sendmsgN", "Recvmsg", "recvmsgRaw",
 		"recvfromInet4", "recvfromInet6", "recvmsgInet4", "recvmsgInet6",
@@ -134,7 +184,19 @@ func selectSyscallData(group *ast.GenDecl, records map[string]bool) bool {
 				specs = append(specs, x)
 			}
 		case *ast.ValueSpec:
+			if group.Tok == token.VAR && len(x.Names) == 1 && (x.Names[0].Name == "errors" || x.Names[0].Name == "signals") {
+				specs = append(specs, x)
+				continue
+			}
 			if group.Tok != token.CONST || len(x.Names) != 1 || len(x.Values) != 1 || x.Type != nil {
+				continue
+			}
+			if call, ok := x.Values[0].(*ast.CallExpr); ok && len(call.Args) == 1 {
+				typ, named := call.Fun.(*ast.Ident)
+				_, literal := call.Args[0].(*ast.BasicLit)
+				if named && literal && (typ.Name == "Errno" || typ.Name == "Signal") {
+					specs = append(specs, x)
+				}
 				continue
 			}
 			if _, literal := x.Values[0].(*ast.BasicLit); !literal {
@@ -151,7 +213,7 @@ func selectSyscallData(group *ast.GenDecl, records map[string]bool) bool {
 				continue
 			}
 			switch prefix {
-			case "SYS", "MSG", "SCM", "AF", "DT", "IPPROTO", "IPV6", "IP", "TCP", "IFF", "IFLA":
+			case "O", "S", "SYS", "MSG", "SCM", "AF", "DT", "IPPROTO", "IPV6", "IP", "TCP", "IFF", "IFLA":
 				specs = append(specs, x)
 			}
 		}

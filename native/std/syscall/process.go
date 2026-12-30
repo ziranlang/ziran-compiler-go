@@ -55,8 +55,6 @@ func Kill(pid int, sig Signal) error {
 	return err
 }
 
-func (tv *Timeval) Nano() int64 { return tv.Sec*1e9 + tv.Usec*1e3 }
-
 // Linux wait status stores either a signal in the low seven bits, an exit
 // code in the next byte, or a stop marker with a signal in the next byte.
 func (w WaitStatus) Exited() bool { return w&127 == 0 }

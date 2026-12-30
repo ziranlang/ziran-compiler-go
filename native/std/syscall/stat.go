@@ -4,8 +4,6 @@ package syscall
 // library each have their own layout for struct stat.
 type Timespec struct{ Sec, Nsec int64 }
 
-func (t Timespec) Unix() (int64, int64) { return t.Sec, t.Nsec }
-
 type Stat_t struct {
 	Dev, Ino, Nlink  uint64
 	Mode, Uid, Gid   uint32
@@ -70,15 +68,6 @@ const (
 
 func flock(fd, op int) int
 func Flock(fd, op int) error { _, err := check(flock(fd, op)); return err }
-
-func NsecToTimespec(ns int64) Timespec {
-	t := Timespec{ns / 1e9, ns % 1e9}
-	if t.Nsec < 0 {
-		t.Sec--
-		t.Nsec += 1e9
-	}
-	return t
-}
 
 func utimesNano(path string, asec, ans, msec, mns int64) int
 func UtimesNano(path string, ts []Timespec) error {
