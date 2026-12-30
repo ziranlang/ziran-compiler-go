@@ -611,6 +611,30 @@ static void gort_unicode_utf8_DecodeRuneInString(GoString s, int32_t *r,
   *r = go_decode(s, 0, width);
 }
 
+static void gort_unicode_utf8_DecodeLastRuneInString(GoString s, int32_t *r,
+                                                     int64_t *width) {
+  if (!s.n) {
+    *r = 0xfffd;
+    *width = 0;
+    return;
+  }
+  int64_t start = s.n - 1;
+  if (s.p[start] < 128) {
+    *r = s.p[start];
+    *width = 1;
+    return;
+  }
+  /* Inspect at most one UTF-8 sequence, even on a long malformed suffix. */
+  while (start > 0 && s.n - start < 4 && (s.p[start] & 0xc0) == 0x80) {
+    start--;
+  }
+  *r = go_decode(s, start, width);
+  if (*width != s.n - start) {
+    *r = 0xfffd;
+    *width = 1;
+  }
+}
+
 static int go_encode(uint8_t *p, int64_t r) {
   if (r < 0 || r > 0x10ffff || (r >= 0xd800 && r < 0xe000)) {
     r = 0xfffd;

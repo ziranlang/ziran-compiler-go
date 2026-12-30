@@ -471,6 +471,7 @@ func (g *gen) wrapper(t types.Type, chosen *types.Selection) string {
 }
 
 var builtIn = map[string]bool{
+	"unicode/utf8.DecodeLastRuneInString":      true,
 	"unicode/utf8.DecodeRuneInString":          true,
 	"crypto/internal/constanttime.boolToUint8": true,
 	"crypto/internal/fips140/sha256.block":     true,
