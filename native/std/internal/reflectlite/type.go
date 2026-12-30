@@ -227,6 +227,8 @@ func (t *rtype) Align() int {
 	switch t.kind {
 	case 6, 7, 10, 11, 12, 13, 14, 15:
 		return 8
+	case 16: // complex numbers align like their real component.
+		return t.size / 2
 	case 8:
 		n := 1
 		for i := range t.count {
@@ -423,7 +425,9 @@ func (t *rtype) Implements(u Type) bool {
 }
 
 // alike reports whether T and U have the same underlying type.
-func alike(t, u *rtype) bool {
+func alike(t, u *rtype) bool { return sameShape(t, u, false) }
+
+func sameShape(t, u *rtype, tags bool) bool {
 	if t == u {
 		return true
 	}
@@ -441,7 +445,7 @@ func alike(t, u *rtype) bool {
 		}
 		for i := range t.count {
 			a, b := at(t.fields, i), at(u.fields, i)
-			if a.name != b.name || a.t != b.t || a.embedded != b.embedded || a.home != b.home {
+			if a.name != b.name || a.t != b.t || a.embedded != b.embedded || a.home != b.home || tags && a.tag != b.tag {
 				return false
 			}
 		}
@@ -460,7 +464,7 @@ func (t *rtype) AssignableTo(u Type) bool {
 	if to.Kind() == Interface {
 		return t.Implements(u)
 	}
-	return (t.bare == "" || to.bare == "") && alike(t, to)
+	return (t.bare == "" || to.bare == "") && sameShape(t, to, true)
 }
 
 func numeric(k Kind) bool { return k >= Int && k <= Float64 }
@@ -506,6 +510,11 @@ func makeType(key madeKey, t *rtype) *rtype {
 		return old
 	}
 	t.reflectKind = uint32(key.kind)
+	if key.kind != Pointer {
+		if old := compiled(t); old != nil {
+			t = old
+		}
+	}
 	made[key] = t
 	return t
 }
@@ -527,6 +536,9 @@ func SliceOf(t Type) Type {
 }
 
 func MapOf(k, e Type) Type {
+	if !k.Comparable() {
+		panic("reflect.MapOf: invalid key type " + k.String())
+	}
 	a, b := k.common(), e.common()
 	return makeType(madeKey{Map, a, b, 0}, &rtype{name: "map[" + a.name + "]" + b.name, kind: 11, size: 8, elem: b, key: a})
 }

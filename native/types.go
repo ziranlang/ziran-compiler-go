@@ -515,6 +515,21 @@ func (g *gen) describe(out *strings.Builder) {
 		fmt.Fprintf(out, "static const GoType %s;\n", d.name)
 	}
 	out.WriteString(bodies.String())
+	// Reflection constructors must reuse the descriptor of any identical
+	// compiled type. Keep this table out of programs that never look one up.
+	if pkg := g.p.packages["internal/reflectlite"]; pkg != nil {
+		lookup, _ := pkg.types.Scope().Lookup("compiledType").(*types.Func)
+		if len(g.instances[lookup]) != 0 {
+			out.WriteString("static const GoType *const go_compiled_types[] = {\n")
+			for _, d := range g.descriptorOrder {
+				switch types.Unalias(d.go_).(type) {
+				case *types.Array, *types.Slice, *types.Map, *types.Struct, *types.Chan, *types.Signature:
+					fmt.Fprintf(out, "  &%s,\n", d.name)
+				}
+			}
+			out.WriteString("  NULL\n};\nstatic void *gort_internal_reflectlite_compiledType(int64_t i) { return (void *)go_compiled_types[i]; }\n")
+		}
+	}
 }
 
 func methodName(m types.Object) string {

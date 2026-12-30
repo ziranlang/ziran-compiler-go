@@ -4,16 +4,12 @@ fixedbugs/issue15002.go
 fixedbugs/issue15277.go
 fixedbugs/issue15281.go
 fixedbugs/issue16037_run.go
-fixedbugs/issue22605.go
 fixedbugs/issue24491b.go
 fixedbugs/issue27518b.go
-fixedbugs/issue30606b.go
-fixedbugs/issue30606.go
 fixedbugs/issue32477.go
 fixedbugs/issue38093.go
 fixedbugs/issue45045.go
 fixedbugs/issue46725.go
-fixedbugs/issue49110.go
 fixedbugs/issue54343.go
 fixedbugs/issue5493.go
 fixedbugs/issue56990.go
