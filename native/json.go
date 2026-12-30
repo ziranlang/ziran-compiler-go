@@ -194,6 +194,38 @@ func (g *gen) jsonCall(fn *types.Func, original string, t types.Type) string {
 	return name
 }
 
+// jsonQuoted keeps the record scanner active across string escapes and
+// malformed UTF-8. The Go toolchain validates the entire token before we
+// consume it. UnquoteMayCopy with isVerbatim=false always allocates separate
+// storage, so the decoded string cannot alias the caller's input bytes.
+func (g *gen) jsonQuoted(bytes string) string {
+	const name = "go_json_quoted"
+	if g.jsonCalls[name] != "" {
+		return name
+	}
+	g.jsonCalls[name] = name
+	wire := g.p.packages["encoding/json/internal/jsonwire"].types.Scope()
+	consume := wire.Lookup("ConsumeString").(*types.Func)
+	unquote := wire.Lookup("UnquoteMayCopy").(*types.Func)
+	flags := wire.Lookup("ValueFlags").Type()
+	fmt.Fprintf(&g.code, `static bool %s(GoJSON *s, GoString *dst) {
+  %s flags = 0;
+  %s input = {s->p, s->n, s->n};
+  %s token = %s(&flags, input, false);
+  if (token.r1.t || token.r0 < 2 || token.r0 > s->n) return false;
+  if (dst) {
+    input.n = input.c = token.r0;
+    %s text = %s(input, false);
+    *dst = (GoString){text.p, text.n};
+  }
+  s->p += token.r0;
+  s->n -= token.r0;
+  return true;
+}
+`, name, g.c(flags), bytes, g.result(consume.Signature()), g.function(consume, nil), bytes, g.function(unquote, nil))
+	return name
+}
+
 // The same scanner proves eligibility and fills a fresh slice. Only a nil
 // destination slice can be specialized: Go reuses existing slice elements,
 // including unexported fields and backing arrays. General JSON syntax and
@@ -239,7 +271,8 @@ func (g *gen) jsonDecoder(name, original, bytes, list, elem string, fields []jso
 		info := basicInfo(typ)
 		switch {
 		case info&types.IsString != 0:
-			emit("  if (!go_json_string(&s, out ? &%s : NULL)) return -1;", dst)
+			emit("  GoString *str = out ? &%s : NULL;", dst)
+			emit("  if (!go_json_string(&s, str) && !%s(&s, str)) return -1;", g.jsonQuoted(bytes))
 		case info&types.IsBoolean != 0:
 			emit(`  bool value = go_json_literal(&s, "true", 4);
   if (!value && !go_json_literal(&s, "false", 5)) return -1;`)

@@ -15,7 +15,7 @@ static void go_json_append(GoBytes *b, const char *text, int64_t n) {
   b->n += n;
 }
 
-/* Recognize an exact, unescaped record layout before allocating a result.
+/* Recognize the record layout before allocating a result.
  * Keep the input immutable. A string in the result owns its own bytes. */
 typedef struct {
   uint8_t *p;
@@ -40,17 +40,20 @@ static inline bool go_json_literal(GoJSON *s, const char *p, int64_t n) {
   return true;
 }
 
-static bool go_json_string(GoJSON *s, GoString *dst) {
-  if (!go_json_byte(s, '"')) {
+/* Leave the cursor at the opening quote if jsonwire needs to process an
+ * escape sequence or replace invalid UTF-8. */
+static bool go_json_string(GoJSON *cursor, GoString *dst) {
+  GoJSON s = *cursor;
+  if (!go_json_byte(&s, '"')) {
     return false;
   }
   int64_t i = 0;
   const uint64_t ones = UINT64_C(0x0101010101010101);
   /* Stop at non-ASCII, controls, quotes or escapes. A borrow can only
    * move the stop earlier. The byte loop decides the actual boundary. */
-  while (s->n - i >= 8) {
+  while (s.n - i >= 8) {
     uint64_t x;
-    memcpy(&x, s->p + i, 8);
+    memcpy(&x, s.p + i, 8);
     if ((x | (x - 32 * ones) | ((x ^ (34 * ones)) - ones) |
          ((x ^ (92 * ones)) - ones)) &
         (128 * ones)) {
@@ -58,18 +61,27 @@ static bool go_json_string(GoJSON *s, GoString *dst) {
     }
     i += 8;
   }
-  for (; i < s->n; i++) {
-    uint8_t c = s->p[i];
+  for (; i < s.n; i++) {
+    uint8_t c = s.p[i];
     if (c == '"') {
       if (dst) {
-        *dst = go_text_of_bytes((GoBytes){s->p, i, i});
+        *dst = go_text_of_bytes((GoBytes){s.p, i, i});
       }
-      s->p += i + 1;
-      s->n -= i + 1;
+      s.p += i + 1;
+      s.n -= i + 1;
+      *cursor = s;
       return true;
     }
-    if (c < 32 || c >= 128 || c == '\\') {
+    if (c < 32 || c == '\\') {
       return false;
+    }
+    if (c >= 128) {
+      int64_t width;
+      go_decode((GoString){s.p, s.n}, i, &width);
+      if (width == 1) {
+        return false;
+      }
+      i += width - 1;
     }
   }
   return false;

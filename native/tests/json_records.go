@@ -27,6 +27,7 @@ type Options struct {
 
 func main() {
 	checkDecode()
+	checkQuoted()
 	var rows []Entry
 	for _, batch := range [][]Entry{nil, {}, {{Key: "<>&\u2028\u2029\n\x00\xff", N: -1 << 63, Count: 1<<64 - 1, Active: true, Words: []string{"", "a\"b", "😀", "\\"}, Codes: []int{-1, 2}, Flags: []bool{true, false}}, {Words: []string{}, Hidden: 3, private: "ignored"}, {Key: "abc"}}} {
 		b, err := json.Marshal(batch)
@@ -97,4 +98,29 @@ func checkDecode() {
 	}
 	var nilPtr *[]Entry
 	fmt.Println(json.Unmarshal([]byte(full), nilPtr) != nil)
+}
+
+// Keep all fields in declaration order so escaped strings and non-ASCII
+// text exercise the specialized record decoder, including slice elements.
+func checkQuoted() {
+	type item struct {
+		Name string
+		Tags []string
+	}
+	for _, value := range []string{
+		`"café del río 水 🌊"`, `"\t\n\f\b\r\"\\\/"`, `"\u0000\u2603"`,
+		`"\ud83c\udf0a"`, `"\ud800x"`, `"\udfff"`, `"\u2028"`,
+		"\"a\xffb\"", "\"\xc0\xaf\"", "\"\xed\xa0\x80\"", "\"\xf4\x90\x80\x80\"",
+		`"\u12"`, `"\x41"`, "\"a\nb\"", `"unfinished\`,
+	} {
+		raw := []byte(`[{"Name":` + value + `,"Tags":["ok",` + value + `]}]`)
+		var rows []item
+		err := json.Unmarshal(raw, &rows)
+		clear(raw)
+		if err != nil {
+			fmt.Println(err, rows == nil)
+			continue
+		}
+		fmt.Printf("%q %q\n", rows[0].Name, rows[0].Tags)
+	}
 }
