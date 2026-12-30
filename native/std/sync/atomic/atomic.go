@@ -131,18 +131,44 @@ func CompareAndSwapPointer(p *unsafe.Pointer, old, v unsafe.Pointer) bool { retu
 
 type Value struct{ v any }
 
+// The first word of an empty interface is its concrete type descriptor.
+// Compare descriptors, never the values (Store and Swap accept slices).
+func valueType(v any) unsafe.Pointer { return *(*unsafe.Pointer)(unsafe.Pointer(&v)) }
+
 func (x *Value) Load() any { return x.v }
 func (x *Value) Store(v any) {
 	if v == nil {
 		panic("sync/atomic: store of nil value into Value")
 	}
+	if x.v != nil && valueType(x.v) != valueType(v) {
+		panic("sync/atomic: store of inconsistently typed value into Value")
+	}
 	x.v = v
 }
-func (x *Value) Swap(v any) any { old := x.v; x.Store(v); return old }
+func (x *Value) Swap(v any) any {
+	if v == nil {
+		panic("sync/atomic: swap of nil value into Value")
+	}
+	if x.v != nil && valueType(x.v) != valueType(v) {
+		panic("sync/atomic: swap of inconsistently typed value into Value")
+	}
+	old := x.v
+	x.v = v
+	return old
+}
 func (x *Value) CompareAndSwap(old, v any) bool {
+	if v == nil {
+		panic("sync/atomic: compare and swap of nil value into Value")
+	}
+	if old != nil && valueType(old) != valueType(v) {
+		panic("sync/atomic: compare and swap of inconsistently typed values")
+	}
+	if x.v != nil && valueType(x.v) != valueType(v) {
+		panic("sync/atomic: compare and swap of inconsistently typed value into Value")
+	}
 	if x.v != old {
 		return false
 	}
-	x.Store(v)
+	x.v = v
 	return true
 }
