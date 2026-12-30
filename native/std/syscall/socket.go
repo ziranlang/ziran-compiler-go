@@ -89,6 +89,16 @@ func sendto(fd int, p []byte, flags int, addr unsafe.Pointer, n _Socklen) error 
 	return err
 }
 
+func transferMessage(send bool, fd int, message *Msghdr, flags int) int
+
+func sendmsg(fd int, message *Msghdr, flags int) (int, error) {
+	return check(transferMessage(true, fd, message, flags))
+}
+
+func recvmsg(fd int, message *Msghdr, flags int) (int, error) {
+	return check(transferMessage(false, fd, message, flags))
+}
+
 // Linux mmsghdr adds a result length and alignment padding to msghdr.
 type batchMessage struct {
 	Header Msghdr

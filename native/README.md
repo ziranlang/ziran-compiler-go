@@ -59,7 +59,9 @@ API. The ZX file space is memory-backed and local to the image. The `net` packag
 uses `getifaddrs` and `SIOCGIFMTU` to read addresses and look up interfaces by
 name or index. The `syscall` package supports
 Unix socket pairs, abstract listeners and datagrams, including nonblocking accept,
-address queries, reads, writes, options and half-close. Direct `Syscall6` calls
+address queries, reads, writes, options and half-close. The `net` tests exercise
+Unix streams, listener deadlines, `ReadMsgUnix`, `WriteMsgUnix` and numeric
+address resolution. Direct `Syscall6` calls
 with constant `SYS_RECVMMSG` and `SYS_SENDMMSG` support scatter/gather batches.
 ZX rejects ancillary buffers and non-null receive timeouts with `ENOTSUP`.
 Other raw traps and dynamic syscall numbers fail at compile time.

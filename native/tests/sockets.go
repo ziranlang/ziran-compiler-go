@@ -14,6 +14,7 @@ func must(err error) {
 func main() {
 	listener()
 	datagrams()
+	messages()
 	batch()
 	println(syscall.SOMAXCONN, syscall.IPPROTO_TCP, syscall.TCP_NODELAY, syscall.IP_TTL, syscall.IPV6_V6ONLY)
 	fd, err := syscall.Socket(syscall.AF_UNIX, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)
@@ -111,6 +112,32 @@ func datagrams() {
 	must(syscall.Sendto(fd[0], nil, 0, addr[1]))
 	n, _, err = syscall.Recvfrom(fd[1], b[:], 0)
 	println(n, err == nil)
+}
+
+func messages() {
+	pair, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_DGRAM|syscall.SOCK_NONBLOCK, 0)
+	must(err)
+	defer syscall.Close(pair[0])
+	defer syscall.Close(pair[1])
+	var buf [8]byte
+	must(syscall.Sendmsg(pair[0], []byte("first"), nil, nil, 0))
+	n, oob, flags, from, err := syscall.Recvmsg(pair[1], buf[:3], nil, 0)
+	must(err)
+	println(n, string(buf[:n]), oob, flags&syscall.MSG_TRUNC != 0, from == nil)
+	n, err = syscall.SendmsgN(pair[0], []byte("second"), nil, nil, 0)
+	must(err)
+	println(n)
+	for _, mode := range []int{syscall.MSG_PEEK, 0} {
+		n, _, flags, _, err = syscall.Recvmsg(pair[1], buf[:], nil, mode)
+		must(err)
+		println(n, string(buf[:n]), flags)
+	}
+	must(syscall.Sendmsg(pair[0], nil, nil, nil, 0))
+	n, _, _, _, err = syscall.Recvmsg(pair[1], buf[:], nil, 0)
+	must(err)
+	println(n)
+	_, _, _, _, err = syscall.Recvmsg(pair[1], buf[:], nil, 0)
+	println(err == syscall.EAGAIN)
 }
 
 type message struct {

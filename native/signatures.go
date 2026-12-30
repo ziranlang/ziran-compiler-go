@@ -75,7 +75,7 @@ func (p *program) syscallSignatures(item *pkg) ([]*ast.File, error) {
 			declarations = append(declarations, fn)
 		}
 		if len(declarations) != 0 {
-			// Only the address codecs have real bodies. Keep all signature-only
+			// Only address and message codecs have bodies. Keep signature-only
 			// functions invisible to the code generator.
 			if len(implemented) > 0 {
 				item.files = append(item.files, &ast.File{Name: file.Name, Decls: implemented})
@@ -100,10 +100,11 @@ func (p *program) syscallSignatures(item *pkg) ([]*ast.File, error) {
 // address decoding. Only the calls that consume the raw buffers belong in C.
 func socketAddressFunction(fn *ast.FuncDecl) bool {
 	if fn.Recv != nil {
-		return fn.Name.Name == "sockaddr"
+		return fn.Name.Name == "sockaddr" || fn.Name.Name == "SetControllen"
 	}
 	switch fn.Name.Name {
-	case "Bind", "Connect", "Recvfrom", "Sendto", "Getpeername", "Getsockname", "Accept", "Accept4", "anyToSockaddr":
+	case "Sendmsg", "SendmsgN", "sendmsgN", "Recvmsg", "recvmsgRaw",
+		"Bind", "Connect", "Recvfrom", "Sendto", "Getpeername", "Getsockname", "Accept", "Accept4", "anyToSockaddr":
 		return true
 	}
 	return false

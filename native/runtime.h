@@ -1763,6 +1763,9 @@ extern int accept4(int, struct sockaddr *, socklen_t *, int);
  * and size_t are narrower. Translate the message and iovec headers but keep
  * the original payload buffers, including gather writes and scatter reads. */
 #ifndef GO_ON_ZX
+#define gort_syscall_transferMessage(send, fd, msg, flags)                             \
+  go_or_error((send) ? sendmsg((int)(fd), (const struct msghdr *)(msg), (int)(flags))  \
+                     : recvmsg((int)(fd), (struct msghdr *)(msg), (int)(flags)))
 #define gort_syscall_transferBatch(send, fd, vec, n, flags)                            \
   go_or_error(syscall((send) ? SYS_sendmmsg : SYS_recvmmsg, (int)(fd), (vec), (n),     \
                       (int)(flags), NULL))
@@ -1789,6 +1792,32 @@ typedef struct {
   uint32_t len;
   uint8_t pad[4];
 } GoBatchMessage;
+
+/* Go's sendmsgN and recvmsgRaw construct exactly one iovec. ZX size_t is
+ * narrower than Go's uint64 lengths, so marshal the fields individually. */
+static int64_t go_transfer_message(bool send, int fd, GoMessage *h, int flags) {
+  if (h->controllen) {
+    return -ENOTSUP;
+  }
+  if (h->iovlen != 1 || !h->iov || h->iov->len > UINT32_MAX) {
+    return -EMSGSIZE;
+  }
+  struct iovec v = {h->iov->base, (size_t)h->iov->len};
+  struct msghdr m = {0};
+  m.msg_name = h->name;
+  m.msg_namelen = h->namelen;
+  m.msg_iov = &v;
+  m.msg_iovlen = 1;
+  int64_t n = go_or_error(send ? sendmsg(fd, &m, flags) : recvmsg(fd, &m, flags));
+  if (!send && n >= 0) {
+    h->namelen = m.msg_namelen;
+    h->flags = m.msg_flags;
+  }
+  return n;
+}
+
+#define gort_syscall_transferMessage(send, fd, msg, flags)                             \
+  go_transfer_message(send, (int)(fd), (GoMessage *)(msg), (int)(flags))
 
 static int64_t go_transfer_batch(bool send, int fd, GoBatchMessage *vec, unsigned n,
                                  int flags) {
