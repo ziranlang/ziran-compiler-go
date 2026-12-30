@@ -49,6 +49,12 @@ func main() {
 		panic("nested array literal")
 	}
 	compareTexts()
+	order := ""
+	part := func(x string) string { order += x; return x }
+	joined := part("a") + (part("水") + part("")) + "b" + part("c")
+	if joined != "a水bc" || order != "a水c" || part("")+joined+part("") != joined || part("")+part("")+part("") != "" {
+		panic("string concatenation")
+	}
 	a := [3]int{1, 2, 3}
 	b := a
 	b[0] = 9

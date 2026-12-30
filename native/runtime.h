@@ -523,6 +523,46 @@ static GoString go_concat(GoString a, GoString b) {
   return (GoString){p, a.n + b.n};
 }
 
+/* Keep three operands in arguments to avoid materializing a stack array. */
+static GoString go_concat3(GoString a, GoString b, GoString c) {
+  if (!a.n || !b.n) {
+    return go_concat(a.n ? a : b, c);
+  }
+  if (!c.n) {
+    return go_concat(a, b);
+  }
+  int64_t size = a.n + b.n + c.n;
+  uint8_t *p = go_new_plain(size);
+  memcpy(p, a.p, (size_t)a.n);
+  memcpy(p + a.n, b.p, (size_t)b.n);
+  memcpy(p + a.n + b.n, c.p, (size_t)c.n);
+  return (GoString){p, size};
+}
+
+static GoString go_concat_many(const GoString *parts, int count) {
+  int64_t size = 0;
+  GoString last = {0};
+  for (int i = 0; i < count; i++) {
+    if (parts[i].n) {
+      last = parts[i];
+      if (last.n > INT64_MAX - size) {
+        go_panic_text("string concatenation too long");
+      }
+      size += last.n;
+    }
+  }
+  if (size == last.n) {
+    return last;
+  }
+  uint8_t *p = go_new_plain(size);
+  int64_t offset = 0;
+  for (int i = 0; i < count; i++) {
+    go_copy(p + offset, parts[i].p, parts[i].n);
+    offset += parts[i].n;
+  }
+  return (GoString){p, size};
+}
+
 static GoString go_slice_text(GoString s, int64_t low, int64_t high, int flags) {
   if (low < 0 || high < low || high > s.n) {
     go_slice_failed(low, high, s.n, s.n, flags);

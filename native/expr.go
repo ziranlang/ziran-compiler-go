@@ -825,6 +825,47 @@ func (f *fn) textOperand(e ast.Expr, borrow bool) string {
 	return f.expr(e)
 }
 
+// Concatenate a chain in one allocation. Evaluate each operand in order,
+// keeping constant subexpressions folded and conversion results alive.
+func (f *fn) concat(e *ast.BinaryExpr) string {
+	var parts []ast.Expr
+	var collect func(ast.Expr)
+	collect = func(x ast.Expr) {
+		if b, ok := ast.Unparen(x).(*ast.BinaryExpr); ok && b.Op == token.ADD && f.info.Types[b].Value == nil {
+			collect(b.X)
+			collect(b.Y)
+			return
+		}
+		parts = append(parts, x)
+	}
+	collect(e)
+	if len(parts) == 2 {
+		return ""
+	}
+	if len(parts) == 3 {
+		var args []string
+		for _, x := range parts {
+			mark := len(f.out)
+			v := f.expr(x)
+			if len(f.out) > mark {
+				f.hold(mark, args, func(int) types.Type { return types.Typ[types.String] })
+			}
+			args = append(args, v)
+		}
+		return f.tmp(f.t(e), "go_concat3("+strings.Join(args, ", ")+")")
+	}
+	name := f.next("parts")
+	f.line("GoString %s[%d];", name, len(parts))
+	for i, x := range parts {
+		f.line("%s[%d] = %s;", name, i, f.expr(x))
+	}
+	result := f.tmp(f.t(e), fmt.Sprintf("go_concat_many(%s, %d)", name, len(parts)))
+	if f.g.callbacks {
+		f.line("go_release(%s, sizeof %s);", name, name)
+	}
+	return result
+}
+
 func (f *fn) binaryExpr(e *ast.BinaryExpr) string {
 	if e.Op == token.LAND || e.Op == token.LOR {
 		left := f.expr(e.X)
@@ -847,6 +888,11 @@ func (f *fn) binaryExpr(e *ast.BinaryExpr) string {
 		return value
 	}
 	x, y := f.t(e.X), f.t(e.Y)
+	if e.Op == token.ADD && isString(x) {
+		if result := f.concat(e); result != "" {
+			return result
+		}
+	}
 	compareText := e.Op != token.ADD && isString(x) && isString(y)
 	// Like Go, compare the contents after evaluating both operands, even
 	// when the second operand calls code that changes the backing array.
