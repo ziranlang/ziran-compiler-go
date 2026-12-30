@@ -305,6 +305,17 @@ func (f *fn) compositeInto(e *ast.CompositeLit, t types.Type, dest string) strin
 		}
 		return f.convert(f.expr(x), f.t(x), to)
 	}
+	// Nested literals share the enclosing aggregate's fresh zeroed storage.
+	assign := func(at string, x ast.Expr, to types.Type) {
+		if lit, ok := ast.Unparen(x).(*ast.CompositeLit); ok && (lit.Type == nil || types.Identical(f.t(lit), to)) {
+			switch under(to).(type) {
+			case *types.Struct, *types.Array:
+				f.compositeInto(lit, to, at)
+				return
+			}
+		}
+		f.line("%s = %s;", at, inner(x, to))
+	}
 	switch u := under(t).(type) {
 	case *types.Struct:
 		value := dest
@@ -330,15 +341,14 @@ func (f *fn) compositeInto(e *ast.CompositeLit, t types.Type, dest string) strin
 					s := under(of).(*types.Struct)
 					at, of = at+fieldName(s, step), s.Field(step).Type()
 				}
-				f.line("%s = %s;", at, inner(pair.Value, of))
+				assign(at, pair.Value, of)
 				continue
 			}
 			field := u.Field(i)
-			v := inner(item, field.Type())
 			if field.Name() == "_" {
-				f.line("(void)%s;", v)
+				f.line("(void)%s;", inner(item, field.Type()))
 			} else {
-				f.line("%s.%s = %s;", value, fieldName(u, i), v)
+				assign(value+"."+fieldName(u, i), item, field.Type())
 			}
 		}
 		return value
@@ -396,7 +406,7 @@ func (f *fn) compositeInto(e *ast.CompositeLit, t types.Type, dest string) strin
 			return value
 		}
 		for _, item := range entries {
-			f.line("%s[%d] = %s;", target, item.at, inner(item.e, elem))
+			assign(fmt.Sprintf("%s[%d]", target, item.at), item.e, elem)
 		}
 		return value
 	}

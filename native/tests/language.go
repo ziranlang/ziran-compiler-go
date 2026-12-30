@@ -43,6 +43,11 @@ func main() {
 	if large[0]+large[len(large)-1] != 3 || large[30] != 0 {
 		panic("large array literal")
 	}
+	type block struct{ data [2 << 20]byte }
+	nested := &struct{ blocks [1]block }{blocks: [1]block{{[2 << 20]byte{2<<20 - 1: large[0]}}}}
+	if nested.blocks[0].data[2<<20-1] != 1 || nested.blocks[0].data[0] != 0 {
+		panic("nested array literal")
+	}
 	compareTexts()
 	a := [3]int{1, 2, 3}
 	b := a
