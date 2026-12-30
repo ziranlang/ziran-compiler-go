@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -17,6 +18,8 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -132,7 +135,7 @@ func requests() {
 }
 
 // Use an ephemeral Ed25519 certificate and the standard Go TLS handshake.
-// Keep the key, certificate and trust pool local to this process.
+// The file-backed server uses a private temporary directory.
 func credentials() (tls.Certificate, *x509.CertPool) {
 	pub, key, err := ed25519.GenerateKey(rand.Reader)
 	must(err)
@@ -154,7 +157,7 @@ func credentials() (tls.Certificate, *x509.CertPool) {
 	return tls.Certificate{Certificate: [][]byte{raw}, PrivateKey: key, Leaf: parsed}, roots
 }
 
-func secure() {
+func secure(fromFiles bool) {
 	cert, roots := credentials()
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Net: "unix"})
 	must(err)
@@ -169,7 +172,19 @@ func secure() {
 		}), 10*time.Second, "expired"),
 	}
 	stopped := make(chan error, 1)
-	go func() { stopped <- server.ServeTLS(listener, "", "") }()
+	if fromFiles {
+		dir, err := os.MkdirTemp("", "go-https-")
+		must(err)
+		defer os.RemoveAll(dir)
+		crt, key := filepath.Join(dir, "cert.pem"), filepath.Join(dir, "key.pem")
+		der, err := x509.MarshalPKCS8PrivateKey(cert.PrivateKey)
+		must(err)
+		must(os.WriteFile(crt, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Certificate[0]}), 0600))
+		must(os.WriteFile(key, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), 0600))
+		go func() { stopped <- http.ServeTLS(listener, server.Handler, crt, key) }()
+	} else {
+		go func() { stopped <- server.ServeTLS(listener, "", "") }()
+	}
 	transport := &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			var d net.Dialer
@@ -184,6 +199,12 @@ func secure() {
 	must(err)
 	must(resp.Body.Close())
 	fmt.Println(resp.StatusCode, string(body), resp.TLS.Version == tls.VersionTLS13, len(resp.TLS.VerifiedChains))
+	if fromFiles {
+		client.CloseIdleConnections()
+		must(listener.Close())
+		fmt.Println(errors.Is(<-stopped, net.ErrClosed))
+		return
+	}
 	_, err = client.Get("https://127.0.0.1/reject")
 	var mismatch x509.HostnameError
 	if !errors.As(err, &mismatch) {
@@ -227,5 +248,6 @@ func proxy() {
 func main() {
 	requests()
 	proxy()
-	secure()
+	secure(false)
+	secure(true)
 }

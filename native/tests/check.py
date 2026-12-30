@@ -10,6 +10,7 @@ import argparse
 import concurrent.futures
 import os
 import pathlib
+import signal
 import subprocess
 import sys
 import tempfile
@@ -22,11 +23,19 @@ HOST = ['clang', '-std=gnu99', '-w', '-fno-strict-aliasing', '-fwrapv']
 
 
 def run(command, limit=60, cwd=None, env=None):
-    try:
-        done = subprocess.run(command, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=limit)
-    except subprocess.TimeoutExpired:
-        return -1, b'timed out'
-    return done.returncode, done.stdout
+    # A compiler driver can leave its worker running after the driver times out.
+    with subprocess.Popen(command, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          start_new_session=True) as process:
+        try:
+            output, _ = process.communicate(timeout=limit)
+        except subprocess.TimeoutExpired:
+            if os.name == 'posix':
+                os.killpg(process.pid, signal.SIGKILL)
+            else:
+                process.kill()
+            return -1, b'timed out'
+        return process.returncode, output
 
 
 def compiled(tool, source, folder, level):
@@ -44,7 +53,7 @@ def compiled(tool, source, folder, level):
     if sys.platform.startswith('linux') and source.name == 'nilptr.go' and source.parent.name == 'test':
         extra.append('-no-pie')
     # The HTTP client and server pull in both TLS and certificate validation.
-    compile_seconds = 300 if source.name == 'http_unix.go' else 120
+    compile_seconds = 600 if source.name == 'http_unix.go' else 120
     code, text = run([*HOST, *extra, level, c, '-lm', '-o', program], compile_seconds)
     return (None, text) if code else ([program], b'')
 
