@@ -13,7 +13,7 @@ UNITS = ("parser.c",)
 GUEST_SOURCES = ()
 EXPORTS = ("go_language",)
 REQUIRES = ("typescript",)
-PORTABLE_REQUIRES = REQUIRES + ("c99",)
+PORTABLE_REQUIRES = REQUIRES
 FIXTURES = (
     ("go-frontend", "tests/main.go", lambda p, o: "sum 16 -3 14\n"),
 )
