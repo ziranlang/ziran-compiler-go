@@ -2153,6 +2153,21 @@ static void gort_syscall_Clearenv(void) {
   clearenv();
 }
 
+/* The debugger observes the host thread. Signals raised within the C99
+ * image only reach handlers registered by the program itself. */
+static void gort_runtime_Breakpoint(void) {
+  go_flush();
+#ifdef GO_ON_ZX
+  zx_value reply = __c_child_call(zxv_record("child", zxv_string("breakpoint")));
+  int error = __c_info_status(reply);
+#else
+  int error = raise(SIGTRAP);
+#endif
+  if (error) {
+    go_fatal("runtime.Breakpoint: cannot raise SIGTRAP");
+  }
+}
+
 static int64_t gort_syscall_Getpagesize(void) {
   return getpagesize();
 }
@@ -2179,9 +2194,11 @@ static void gort_time_now(int64_t *sec, int32_t *nsec, int64_t *mono) {
 #define gort_time_runtimeNow gort_time_now
 #define gort_time_runtimeIsBubbled() false
 
+static int64_t go_forced_collections;
+
 static uint64_t gort_runtime_heap(int64_t which) {
-  int64_t numbers[] = {go_live + go_allocated, go_total, go_reserved * GO_PAGE,
-                       go_live + go_heap_limit, go_collections};
+  int64_t numbers[] = {go_live + go_allocated,  go_total,       go_reserved * GO_PAGE,
+                       go_live + go_heap_limit, go_collections, go_forced_collections};
   return (uint64_t)numbers[which];
 }
 
@@ -3303,7 +3320,9 @@ static void gort_runtime_Gosched(void) {
  * runnable goroutines to make progress between them. Automatic allocation
  * collections cannot switch stacks in the middle of a runtime operation. */
 static void gort_runtime_GC(void) {
+  int64_t before = go_collections;
   go_collect();
+  go_forced_collections += go_collections - before;
   gort_runtime_Gosched();
 }
 

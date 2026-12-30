@@ -44,7 +44,8 @@ typedef struct {
 } GoBatch;
 
 static struct {
-  bool active;
+  bool active, header_written;
+  uint8_t header[16];
   uint64_t generation, drained, base, last, strings, stacks;
   GoPacket *first, *tail, *reading;
   GoBatch events, names, frames;
@@ -256,7 +257,7 @@ static bool gort_runtime_startEvents(void) {
   if (go_events.active || go_events.drained != go_events.generation) {
     return false;
   }
-  go_event_packet("go 1.26 trace\0\0\0", 16, NULL, 0);
+  go_events.header_written = false;
   go_event_begin();
   return true;
 }
@@ -270,6 +271,12 @@ static int64_t gort_runtime_readEvents(uint8_t **out) {
     }
     free(p);
     go_events.reading = NULL;
+  }
+  if (!go_events.header_written) {
+    memcpy(go_events.header, "go 1.26 trace\0\0\0", sizeof go_events.header);
+    go_events.header_written = true;
+    *out = go_events.header;
+    return sizeof go_events.header;
   }
   while (!go_events.first) {
     if (!go_events.active) {
@@ -307,6 +314,9 @@ static void gort_runtime_trace_runtime_traceAdvance(bool stop) {
   go_wake(&go_events.first, false);
   while (go_events.drained < target) {
     go_park(&go_events.drained);
+  }
+  if (stop) {
+    go_events.header_written = false;
   }
 }
 

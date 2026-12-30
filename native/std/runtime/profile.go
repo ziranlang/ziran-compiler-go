@@ -76,3 +76,7 @@ func contentionProfile(p []BlockProfileRecord, mutex bool) (int, bool) {
 
 func BlockProfile(p []BlockProfileRecord) (int, bool) { return contentionProfile(p, false) }
 func MutexProfile(p []BlockProfileRecord) (int, bool) { return contentionProfile(p, true) }
+
+// CPUProfile was removed from Go. Its exported entry still panics for callers
+// of the old API. runtime/pprof owns the streaming interface.
+func CPUProfile() []byte { panic("CPUProfile no longer available") }

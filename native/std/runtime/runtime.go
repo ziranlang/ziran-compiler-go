@@ -2,6 +2,8 @@
 // programs can use.
 package runtime
 
+import "unsafe"
+
 const (
 	GOOS     = "linux"
 	GOARCH   = "zx"
@@ -92,8 +94,27 @@ func Stack(buf []byte, all bool) int {
 	return traceStack(&buf[0], len(buf), all)
 }
 func KeepAlive(any)
-func GOMAXPROCS(int) int { return 1 }
-func NumCPU() int        { return 1 }
+
+// The cooperative scheduler always has a single worker. Resetting its
+// default parallelism is equivalent to setting that one worker explicitly.
+func GOMAXPROCS(int) int    { return 1 }
+func SetDefaultGOMAXPROCS() { GOMAXPROCS(NumCPU()) }
+
+// The compiler builds with CGO_ENABLED=0. No C-to-Go callbacks can run.
+func NumCgoCall() int64 { return 0 }
+
+var cgoTraceback, cgoContext, cgoSymbolizer unsafe.Pointer
+
+func SetCgoTraceback(version int, traceback, context, symbolizer unsafe.Pointer) {
+	if version != 0 {
+		panic("unsupported version")
+	}
+	if cgoTraceback != nil && cgoTraceback != traceback || cgoContext != nil && cgoContext != context || cgoSymbolizer != nil && cgoSymbolizer != symbolizer {
+		panic("call SetCgoTraceback only once")
+	}
+	cgoTraceback, cgoContext, cgoSymbolizer = traceback, context, symbolizer
+}
+func NumCPU() int { return 1 }
 func GC()
 func Version() string { return "go1.27.4" }
 
@@ -109,7 +130,7 @@ func Gosched()
 func NumGoroutine() int
 
 func GOROOT() string
-func Breakpoint()     {}
+func Breakpoint()
 func LockOSThread()   {}
 func UnlockOSThread() {}
 func (f *Func) FileLine(pc uintptr) (string, int) {
@@ -130,11 +151,12 @@ type MemStats struct {
 
 // heap gives a number about the heap: 0 the bytes in use after the last
 // collection and allocated since, 1 all bytes ever allocated, 2 the size of the
-// heap, 3 the size that starts the next collection, 4 how many there were.
+// heap, 3 the size that starts the next collection, 4 the total collection count,
+// 5 the number of completed explicit collections.
 func heap(which int) uint64
 
 func ReadMemStats(m *MemStats) {
 	used, size := heap(0), heap(2)
 	*m = MemStats{Alloc: used, HeapAlloc: used, HeapInuse: used, TotalAlloc: heap(1), Sys: size, HeapSys: size,
-		HeapIdle: size - min(size, used), NextGC: heap(3), NumGC: uint32(heap(4))}
+		HeapIdle: size - min(size, used), NextGC: heap(3), NumGC: uint32(heap(4)), NumForcedGC: uint32(heap(5))}
 }
