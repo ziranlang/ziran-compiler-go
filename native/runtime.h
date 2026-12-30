@@ -734,16 +734,45 @@ static bool go_equal(const GoType *t, const void *a, const void *b) {
     return go_same_text(*(const GoString *)a, *(const GoString *)b);
   case GO_INTERFACE:
     return go_same_any(*(const GoAny *)a, *(const GoAny *)b);
-  case GO_STRUCT:
-    for (int i = 0; i < t->count; i++) {
-      const GoField *f = &t->fields[i];
-      if (!go_same_text(f->name, GO_TEXT("_", 1)) &&
-          !go_equal(f->type, (const char *)a + f->offset,
-                    (const char *)b + f->offset)) {
+  case GO_STRUCT: {
+    /* Check scalar fields and string lengths before reading string bytes.
+     * Finish pending strings in order before any comparison that can panic,
+     * including an interface nested inside another aggregate. */
+    int pending = -1;
+    for (int i = 0; i <= t->count; i++) {
+      const GoField *f = i == t->count ? NULL : &t->fields[i];
+      if (f && go_same_text(f->name, GO_TEXT("_", 1))) {
+        continue;
+      }
+      if (f && f->type->kind == GO_STRING) {
+        if (((const GoString *)((const char *)a + f->offset))->n !=
+            ((const GoString *)((const char *)b + f->offset))->n) {
+          return false;
+        }
+        if (pending < 0) {
+          pending = i;
+        }
+        continue;
+      }
+      if (pending >= 0 && (!f || f->type->kind == GO_INTERFACE ||
+                           f->type->kind == GO_ARRAY || f->type->kind == GO_STRUCT)) {
+        for (int j = pending; j < i; j++) {
+          const GoField *s = &t->fields[j];
+          if (s->type->kind == GO_STRING && !go_same_text(s->name, GO_TEXT("_", 1)) &&
+              !go_equal(s->type, (const char *)a + s->offset,
+                        (const char *)b + s->offset)) {
+            return false;
+          }
+        }
+        pending = -1;
+      }
+      if (f && !go_equal(f->type, (const char *)a + f->offset,
+                         (const char *)b + f->offset)) {
         return false;
       }
     }
     return true;
+  }
   case GO_ARRAY:
     for (int64_t i = 0; i < t->length; i++) {
       if (!go_equal(t->elem, (const char *)a + i * t->elem->size,
@@ -1502,6 +1531,31 @@ static int64_t go_or_error(int64_t n) {
   return n < 0 ? -errno : n;
 }
 
+#ifdef GO_HAS_MMAP
+#include <sys/mman.h>
+
+static int64_t gort_syscall_mapMemory(int64_t fd, int64_t offset, int64_t length,
+                                      int64_t prot, int64_t flags, void **result) {
+  if ((uint64_t)length > SIZE_MAX) {
+    return -ENOMEM;
+  }
+#ifdef GO_ON_ZX
+  void *base = mmap64(NULL, (size_t)length, (int)prot, (int)flags, (int)fd, offset);
+#else
+  void *base = mmap(NULL, (size_t)length, (int)prot, (int)flags, (int)fd, offset);
+#endif
+  if (base == MAP_FAILED) {
+    return -errno;
+  }
+  *result = base;
+  return 0;
+}
+
+#define gort_syscall_unmapMemory(b) go_or_error(munmap((b).p, (size_t)(b).n))
+#define gort_syscall_protectMemory(b, prot)                                            \
+  go_or_error(mprotect((b).p, (size_t)(b).n, (int)(prot)))
+#endif
+
 /* Standard output is collected and written before anything else can be seen. */
 static int64_t go_write_file(int64_t fd, const uint8_t *p, int64_t n) {
   if (fd == 1) {
@@ -1592,9 +1646,13 @@ static int64_t go_stat_fields(int fd, GoString path, int flags, bool by_fd,
 #ifdef GO_ON_ZX
 #define gort_syscall_pread(fd, b, off)                                                 \
   go_or_error(pread64((int)(fd), (b).p, (size_t)(b).n, off))
+#define gort_syscall_pwrite(fd, b, off)                                                \
+  go_or_error(pwrite64((int)(fd), (b).p, (size_t)(b).n, off))
 #else
 #define gort_syscall_pread(fd, b, off)                                                 \
   go_or_error(pread((int)(fd), (b).p, (size_t)(b).n, off))
+#define gort_syscall_pwrite(fd, b, off)                                                \
+  go_or_error(pwrite((int)(fd), (b).p, (size_t)(b).n, off))
 #endif
 static int64_t gort_syscall_sendfile(int64_t out, int64_t in, int64_t *offset,
                                      int64_t count) {

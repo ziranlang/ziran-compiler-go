@@ -151,7 +151,22 @@ func drain() {
 	}
 }
 
+// String contents may be compared after scalar fields, but never across a
+// field whose comparison could panic.
+func comparisonOrder(first string) {
+	type key struct {
+		text  string
+		value any
+		tail  int
+	}
+	defer func() { fmt.Println(recover() != nil) }()
+	var a, b any = key{first, []int{}, 1}, key{"b", []int{}, 2}
+	fmt.Println(a == b)
+}
+
 func main() {
+	comparisonOrder("a")
+	comparisonOrder("b")
 	replaceKeys()
 	drain()
 	clone()

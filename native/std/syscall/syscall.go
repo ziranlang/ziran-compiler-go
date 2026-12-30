@@ -104,7 +104,9 @@ func Faccessat(fd int, path string, mode uint32, flags int) error {
 }
 
 func pread(fd int, b []byte, off int64) int
-func Pread(fd int, b []byte, off int64) (int, error) { return check(pread(fd, b, off)) }
+func pwrite(fd int, b []byte, off int64) int
+func Pwrite(fd int, b []byte, off int64) (int, error) { return check(pwrite(fd, b, off)) }
+func Pread(fd int, b []byte, off int64) (int, error)  { return check(pread(fd, b, off)) }
 
 func unlinkAt(fd int, path string, flags int) int
 

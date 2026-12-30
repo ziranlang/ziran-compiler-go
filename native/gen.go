@@ -254,6 +254,14 @@ func generate(p *program, main *pkg, header string, sources *sourceMap, callback
 	if used("Goexit") {
 		header = "#define GO_HAS_EXIT 1\n" + header
 	}
+	if pkg := p.packages["syscall"]; pkg != nil && pkg.types != nil {
+		for _, name := range []string{"mapMemory", "protectMemory", "unmapMemory"} {
+			if fn, ok := pkg.types.Scope().Lookup(name).(*types.Func); ok && len(g.instances[fn]) != 0 {
+				header = "#define GO_HAS_MMAP 1\n" + header
+				break
+			}
+		}
+	}
 	if used("GOROOT") {
 		root := filepath.Dir(filepath.Dir(runtime.Dir))
 		header = "#define GO_DEFAULT_ROOT " + literal(root) + "\n" + header

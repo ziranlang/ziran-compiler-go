@@ -170,3 +170,30 @@ func (f *File) ReadAt(b []byte, off int64) (int, error) {
 	}
 	return n, nil
 }
+
+func (f *File) WriteAt(b []byte, off int64) (int, error) {
+	if err := f.check("write"); err != nil {
+		return 0, err
+	}
+	if f.appendMode {
+		return 0, errors.New("os: invalid use of WriteAt on file opened with O_APPEND")
+	}
+	if off < 0 {
+		return 0, &PathError{Op: "writeat", Path: f.name, Err: errors.New("negative offset")}
+	}
+	n := 0
+	for n < len(b) {
+		count, err := syscall.Pwrite(f.pfd.fd, b[n:], off+int64(n))
+		if err == syscall.EINTR {
+			continue
+		}
+		if err != nil {
+			return n, &PathError{Op: "write", Path: f.name, Err: err}
+		}
+		if count == 0 {
+			return n, io.ErrShortWrite
+		}
+		n += count
+	}
+	return n, nil
+}
