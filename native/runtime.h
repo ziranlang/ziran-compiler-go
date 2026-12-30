@@ -185,13 +185,16 @@ static inline void go_zero(void *to, int64_t n) {
   }
 }
 
-/* Transfer the last reference in a caller's slot to a pointer argument. */
-static inline void *go_take_pointer(void *slot) {
-  void *p;
-  memcpy(&p, slot, sizeof p);
-  memset(slot, 0, sizeof p);
-  return p;
+#ifdef GO_HAS_CALLBACKS
+/* The stack scanner can observe a dead slot even after the last C read.
+ * Volatile stores prevent the optimizer from deleting the clear. */
+static inline void go_release(void *slot, size_t n) {
+  volatile unsigned char *p = slot;
+  for (size_t i = 0; i < n; i++) {
+    p[i] = 0;
+  }
 }
+#endif
 
 /* Panics and deferred calls. A panic calls what is deferred on top of the function
  * that panicked. Only a function that defers a call which may recover needs a place to

@@ -24,6 +24,8 @@ type instance struct {
 
 type gen struct {
 	callbacks       bool
+	moves           map[string]*types.Signature
+	bodies          []functionBody
 	sources         *sourceMap
 	p               *program
 	serial          int
@@ -281,6 +283,9 @@ func generate(p *program, main *pkg, header string, sources *sourceMap, callback
 	out.WriteString(described.String())
 	out.WriteString(g.data.String())
 	out.WriteString(g.code.String())
+	for _, b := range g.bodies {
+		g.writeBody(&out, b)
+	}
 	fmt.Fprintf(&out, "static const GoType *const go_error_type = %s;\n\nstatic void go_main(void *env) {\n  (void)env;\n%s  %s();\n}\n\n", failure, inits.String(), entry)
 	for _, s := range g.shapeOrder {
 		s.define(&out)
@@ -548,7 +553,13 @@ func (g *gen) emit(made *instance) {
 		f.param(f.info.Defs[decl.Recv.List[0].Names[0]], "p_recv")
 	}
 	f.body(decl.Type, decl.Body)
-	fmt.Fprintf(&g.code, "%s {\n%s}\n\n", g.head(made, sig), f.text())
+	head := g.head(made, sig)
+	if g.callbacks {
+		// Callers discovered later can still request an argument transfer.
+		g.bodies = append(g.bodies, functionBody{made.name, head, f.text()})
+	} else {
+		fmt.Fprintf(&g.code, "%s {\n%s}\n\n", head, f.text())
+	}
 }
 
 func (f *fn) body(kind *ast.FuncType, body *ast.BlockStmt) {
@@ -816,7 +827,7 @@ func (f *fn) param(object types.Object, name string) {
 	if f.boxed[object] {
 		f.local(object, name)
 		if f.g.callbacks && !pointerless(subst(object.Type(), f.with)) {
-			f.line("go_zero(&%s, sizeof %s);", name, name)
+			f.line("go_release(&%s, sizeof %s);", name, name)
 		}
 	} else {
 		f.names[object] = name

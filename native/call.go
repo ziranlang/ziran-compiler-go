@@ -89,9 +89,6 @@ func (f *fn) callWith(e *ast.CallExpr, keep keeper, inner *fn) string {
 	sig := f.sigOf(fun)
 	object, name := f.callTarget(fun, e.Args)
 	if object != nil {
-		if slot := f.lastPointer(e, sig); slot != "" && !strings.HasPrefix(name, "gort_") {
-			return name + "(go_take_pointer(&" + slot + "))"
-		}
 		// Boxing a pointer here leaves a second root in the caller's frame.
 		if inner == f && qualified(object) == "runtime.KeepAlive" && len(e.Args) == 1 && pointee(f.t(e.Args[0])) != nil {
 			return "go_keep(" + f.expr(e.Args[0]) + ")"
@@ -103,7 +100,11 @@ func (f *fn) callWith(e *ast.CallExpr, keep keeper, inner *fn) string {
 			name = c
 		}
 		local := inner == f && sig.Variadic() && !e.Ellipsis.IsValid() && f.g.leaks(object, sig.Params().Len()-1) == stays
-		return name + "(" + strings.Join(f.args(e, sig, keep, local, object), ", ") + ")"
+		args := f.args(e, sig, keep, local, object)
+		if f.g.callbacks && inner == f {
+			name = f.transfer(e, object, name, sig, args)
+		}
+		return name + "(" + strings.Join(args, ", ") + ")"
 	}
 	if s, ok := fun.(*ast.SelectorExpr); ok {
 		if chosen := f.info.Selections[s]; inner == f && chosen != nil && chosen.Kind() == types.MethodVal {

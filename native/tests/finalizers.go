@@ -72,7 +72,37 @@ func checkAddresses(done chan bool, args ...uintptr) {
 	done <- true
 }
 
+type wrapper struct{ child *resource }
+
+func useWrapper(w wrapper, n int) {
+	runtime.GC()
+	w.child.values[0] += n
+	w.child = nil
+}
+
+func passSlice(s []*resource) ([]*resource, []*resource) {
+	runtime.GC()
+	return s, s
+}
+
+// Direct last uses, indirect calls and a later use of the same variable
+// all reach the same body. Only the direct last use owns its caller's slot.
+func transfers() {
+	w := wrapper{new(resource)}
+	useWrapper(w, 1)
+	fn := useWrapper
+	fn(w, 2)
+	values := []*resource{w.child}
+	useWrapper(w, 4)
+	a, b := passSlice(values[:])
+	runtime.GC()
+	if a[0] != b[0] || b[0].values[0] != 7 || values[0] != a[0] {
+		panic("lost transferred reference")
+	}
+}
+
 func main() {
+	transfers()
 	done := make(chan bool)
 	go checkAddresses(done, uintptr(address()), uintptr(address()))
 	<-done

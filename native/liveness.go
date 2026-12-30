@@ -1,9 +1,11 @@
 package main
 
 import (
+	"fmt"
 	"go/ast"
 	"go/token"
 	"go/types"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -19,7 +21,7 @@ func (f *fn) temporary(name string, t types.Type) {
 
 func (f *fn) releaseTemps(start int) {
 	for _, name := range f.temps[start:] {
-		f.line("go_zero(&%s, sizeof %s);", name, name)
+		f.line("go_release(&%s, sizeof %s);", name, name)
 	}
 	f.temps = f.temps[:start]
 }
@@ -84,7 +86,7 @@ func (f *fn) statements(body *ast.BlockStmt) {
 		sort.Slice(dead[i], func(a, b int) bool { return dead[i][a].Pos() < dead[i][b].Pos() })
 		for _, v := range dead[i] {
 			if name := f.localSlot(v); name != "" {
-				f.line("go_zero(&%s, sizeof %s);", name, name)
+				f.line("go_release(&%s, sizeof %s);", name, name)
 			}
 		}
 	}
@@ -103,24 +105,84 @@ func (f *fn) localSlot(v *types.Var) string {
 	return name
 }
 
-// A last pointer argument may transfer its root directly to the callee.
-// Restrict this to a direct call with a single operand so no other argument
-// can observe the caller's slot during evaluation.
-func (f *fn) lastPointer(e *ast.CallExpr, sig *types.Signature) string {
-	if e != f.lastCall || len(e.Args) != 1 || sig.Params().Len() != 1 || pointee(sig.Params().At(0).Type()) == nil {
-		return ""
+// Hand the callee a slot it can consume. This avoids leaving a stale copy
+// in the C argument area or a helper's return slot across a collection.
+// No later argument can observe the transfer or take another reference.
+func (f *fn) transfer(e *ast.CallExpr, obj *types.Func, name string, sig *types.Signature, args []string) string {
+	if len(args) == 0 || len(args) != len(e.Args) || sig.Variadic() || sig.Recv() != nil {
+		return name
 	}
-	arg := ast.Unparen(e.Args[0])
-	a, address := arg.(*ast.UnaryExpr)
-	if address && a.Op == token.AND {
-		arg = ast.Unparen(a.X)
+	for _, a := range e.Args[1:] {
+		if f.info.Types[a].Value == nil {
+			return name
+		}
 	}
-	if id, ok := arg.(*ast.Ident); ok {
-		for _, v := range f.lastVars {
-			if f.info.Uses[id] == v && f.boxed[v] == address {
-				return f.localSlot(v)
+	t := sig.Params().At(0).Type()
+	if !types.Identical(t, f.t(e.Args[0])) || pointerless(t) {
+		return name
+	}
+	var slot string
+	if e == f.lastCall {
+		arg := ast.Unparen(e.Args[0])
+		a, ok := arg.(*ast.UnaryExpr)
+		address := ok && a.Op == token.AND
+		if address {
+			arg = ast.Unparen(a.X)
+		}
+		if id, ok := arg.(*ast.Ident); ok {
+			for _, v := range f.lastVars {
+				if f.info.Uses[id] == v && f.boxed[v] == address {
+					slot = f.localSlot(v)
+				}
 			}
 		}
 	}
-	return ""
+	// A fresh slice header is also private, even in a multi-result call.
+	if _, ok := under(t).(*types.Slice); ok && slices.Contains(f.temps, args[0]) {
+		slot = args[0]
+	}
+	if slot == "" {
+		return name
+	}
+	// Only a generated Go body can consume a slot. Intrinsics, linked bodies
+	// and wrappers have a different calling convention.
+	for _, made := range f.g.instances[obj.Origin()] {
+		if made.name != name || f.g.declared[made.fn].Body == nil || builtIn[qualified(made.fn)] {
+			continue
+		}
+		if f.g.moves == nil {
+			f.g.moves = map[string]*types.Signature{}
+		}
+		if f.g.moves[name] == nil {
+			f.g.moves[name] = sig
+			fmt.Fprintf(&f.g.prototypes, "%s;\n", f.g.moveHead(name, sig))
+		}
+		args[0] = "&" + slot
+		return "move_" + name
+	}
+	return name
+}
+
+type functionBody struct{ name, head, body string }
+
+func (g *gen) moveHead(name string, sig *types.Signature) string {
+	params, _ := g.params(sig)
+	params[0] = g.c(sig.Params().At(0).Type()) + " *slot"
+	return fmt.Sprintf("static %s move_%s(%s)", g.result(sig), name, strings.Join(params, ", "))
+}
+
+// Both entry points share one body. Ordinary calls pass a private copy.
+func (g *gen) writeBody(out *strings.Builder, b functionBody) {
+	if sig := g.moves[b.name]; sig != nil {
+		_, args := g.params(sig)
+		args[0] = "&p0"
+		ret := ""
+		if sig.Results().Len() != 0 {
+			ret = "return "
+		}
+		fmt.Fprintf(out, "%s {\n  %smove_%s(%s);\n}\n\n", b.head, ret, b.name, strings.Join(args, ", "))
+		fmt.Fprintf(out, "%s {\n  %s p0 = *slot;\n  go_release(slot, sizeof p0);\n%s}\n\n", g.moveHead(b.name, sig), g.c(sig.Params().At(0).Type()), b.body)
+		return
+	}
+	fmt.Fprintf(out, "%s {\n%s}\n\n", b.head, b.body)
 }
