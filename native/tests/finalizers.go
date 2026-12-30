@@ -74,6 +74,49 @@ func checkAddresses(done chan bool, args ...uintptr) {
 
 type wrapper struct{ child *resource }
 
+// A direct call may leave a copy of a boxed argument on the interpreter's
+// dispatch stack. Only the selected address remains live across collection.
+var emptyWrapper wrapper
+
+//go:noinline
+func observe(w *wrapper) { runtime.KeepAlive(w) }
+
+//go:noinline
+func selectAddress(w wrapper, keep bool, done chan bool) {
+	selected := &emptyWrapper
+	if keep {
+		selected = &w
+	}
+	observe(selected)
+	for i := 0; i < 100; i++ {
+		runtime.GC()
+		select {
+		case <-done:
+			if keep {
+				panic("selected argument finalized")
+			}
+			return
+		default:
+		}
+		if keep {
+			if selected.child.values[0] != 73 {
+				panic("lost selected argument")
+			}
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	panic("discarded argument retained")
+}
+
+func boxedArgument(keep bool) {
+	done := make(chan bool, 1)
+	w := wrapper{new(resource)}
+	w.child.values[0] = 73
+	runtime.SetFinalizer(w.child, func(*resource) { done <- true })
+	selectAddress(w, keep, done)
+}
+
 func useWrapper(w wrapper, n int) {
 	runtime.GC()
 	w.child.values[0] += n
@@ -125,6 +168,8 @@ func tinyObjects() {
 }
 
 func main() {
+	boxedArgument(true)
+	boxedArgument(false)
 	tinyObjects()
 	transfers()
 	done := make(chan bool)

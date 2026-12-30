@@ -112,8 +112,17 @@ func (f *fn) transfer(e *ast.CallExpr, obj *types.Func, name string, sig *types.
 	if len(args) == 0 || len(args) != len(e.Args) || sig.Variadic() || sig.Recv() != nil {
 		return name
 	}
-	for _, a := range e.Args[1:] {
-		if f.info.Types[a].Value == nil {
+	for i, a := range e.Args[1:] {
+		if f.info.Types[a].Value != nil {
+			continue
+		}
+		// Plain variables passed by value are read before the callee clears
+		// the slot. Exclude conversions, address-taking and computed operands.
+		id, ok := ast.Unparen(a).(*ast.Ident)
+		if !ok || !simple(args[i+1]) || !types.Identical(f.t(a), sig.Params().At(i+1).Type()) {
+			return name
+		}
+		if _, ok := f.info.Uses[id].(*types.Var); !ok {
 			return name
 		}
 	}
