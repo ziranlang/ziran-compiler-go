@@ -11,6 +11,7 @@ import concurrent.futures
 import os
 import pathlib
 import subprocess
+import sys
 import tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -38,6 +39,10 @@ def compiled(tool, source, folder, level):
             c.write_text('#define GO_HEAP_MINIMUM 65536\n' + c.read_text())
         return [SDK / 'ziran', 'run', c], b''
     extra = ['-include', SDK / 'zx-runtime/src/zx/sha256.h'] if 'sha256_block' in c.read_text() else []
+    # Go's nilptr fixture checks large offsets by requiring its 256 MiB
+    # global below 256 MiB. Linux PIE randomization puts it far above that.
+    if sys.platform.startswith('linux') and source.name == 'nilptr.go' and source.parent.name == 'test':
+        extra.append('-no-pie')
     code, text = run([*HOST, *extra, level, c, '-lm', '-o', program], 120)
     return (None, text) if code else ([program], b'')
 
@@ -69,6 +74,10 @@ def language_environment(tests, folder):
     # compiler driver tests read companion files and the standard library's
     # export data. Keep their import configuration in the private build dir.
     env = dict(os.environ, GOENV='off', GOFLAGS='', GOROOT=str(tests.parent), PWD=str(tests))
+    # The driver programs invoke the host Go assembler and linker. Tell
+    # them the target of those tools, independently of runtime.GOARCH (zx).
+    env['GOOS'], env['GOARCH'] = subprocess.check_output(
+        ['go', 'env', 'GOHOSTOS', 'GOHOSTARCH'], cwd=tests, env=env, text=True).split()
     config = folder / 'importcfg'
     template = '{{if .Export}}packagefile {{.ImportPath}}={{.Export}}{{end}}'
     with config.open('wb') as output:

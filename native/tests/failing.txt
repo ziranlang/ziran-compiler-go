@@ -6,8 +6,6 @@ fixedbugs/issue73748a.go
 fixedbugs/issue73748b.go
 fixedbugs/issue9321.go
 heapsampling.go
-nilptr.go
-nosplit.go
 recover4.go
 stackobj3.go
 stackobj.go
