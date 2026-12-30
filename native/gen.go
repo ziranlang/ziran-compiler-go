@@ -75,6 +75,7 @@ type fn struct {
 	again    bool     // A goto may repeat any statement.
 	hoisted  []string // Declarations for the start of the function.
 	onStack  bool     // The next closure lives as long as the function.
+	launch   bool     // Allocate the next closure with its goroutine.
 	out      []string
 	scopes   []*scope
 	label    string
@@ -238,6 +239,9 @@ func generate(p *program, main *pkg, header string, sources *sourceMap) []byte {
 	}
 	if sources != nil {
 		header = fmt.Sprintf("#define GO_SITE_COUNT %d\n", len(sources.sites)) + header
+	}
+	if used("watch") || used("unwatch") {
+		header = "#define GO_HAS_CALLBACKS 1\n" + header
 	}
 	if used("Goexit") {
 		header = "#define GO_HAS_EXIT 1\n" + header

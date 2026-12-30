@@ -2184,6 +2184,7 @@ typedef struct GoRoutine {
 static GoRoutine *go_current, *go_first, *go_last;
 static GoRoutine *go_parked[256];
 static int64_t go_alive;
+static GoRoutine *go_callback_worker;
 #if defined(GO_SITE_COUNT) || !defined(GO_ON_ZX)
 static GoRoutine *go_youngest;
 #endif
@@ -2323,8 +2324,12 @@ static void go_begin(GoRoutine *g) {
 static void go_end(GoRoutine *g) {
   if (go_spare_count == go_spare_room) {
     int32_t room = go_spare_room ? go_spare_room * 2 : 16;
-    int32_t *slots = go_new_plain(room * (int64_t)sizeof *slots);
-    go_copy(slots, go_spare_slots, go_spare_count * (int64_t)sizeof *slots);
+    /* Scheduler metadata must not trigger a collection while retiring a
+     * fiber or keep adjacent application allocations live. */
+    int32_t *slots = realloc(go_spare_slots, (size_t)room * sizeof *slots);
+    if (!slots) {
+      go_no_memory();
+    }
     go_spare_slots = slots;
     go_spare_room = room;
   }
@@ -2428,9 +2433,8 @@ static void go_resume(GoRoutine *g) {
 }
 #endif
 
-static void go_start(GoFunc *f) {
+static void go_start_routine(GoRoutine *g, GoFunc *f) {
   GO_CHECK(f);
-  GoRoutine *g = go_new(sizeof *g);
   g->start = f;
 #ifdef GO_SITE_COUNT
   g->id = ++go_next_id;
@@ -2445,6 +2449,21 @@ static void go_start(GoFunc *f) {
   go_begin(g);
   go_alive++;
   go_ready(g);
+}
+
+static void go_start(GoFunc *f) {
+  go_start_routine(go_new(sizeof(GoRoutine)), f);
+}
+
+/* A go statement's private argument record has exactly the same lifetime as
+ * its goroutine. The scheduler keeps both alive with one allocation. */
+static void *go_launch_env(int64_t bytes) {
+  GoRoutine *g = go_new((int64_t)sizeof *g + bytes);
+  return g + 1;
+}
+
+static void go_launch(GoFunc *f) {
+  go_start_routine((GoRoutine *)f - 1, f);
 }
 
 /* Timers form a heap ordered by time. The first two fields are the ones that
@@ -2644,6 +2663,8 @@ static void go_schedule(GoFunc *start) {
       continue;
     }
     go_first = g->next;
+    g->next = NULL;
+    g->key = NULL;
     if (!go_first) {
       go_last = 0;
     }
@@ -2677,12 +2698,19 @@ static void go_schedule(GoFunc *start) {
     g->frame = go_frame;
     g->called = go_called;
     if (g->done) {
+      g->start = NULL;
       go_alive--;
+#ifdef GO_HAS_CALLBACKS
+      if (g == go_callback_worker) {
+        go_callback_worker = NULL;
+        go_start_callbacks();
+      }
+#endif
       if (g == first) {
 #ifdef GO_HAS_EXIT
         if (g->exited) {
           first = 0;
-          if (!go_alive) {
+          if (go_alive == (go_callback_worker != NULL)) {
             go_fatal("no goroutines (main called runtime.Goexit) - deadlock!");
           }
           continue;
@@ -2726,6 +2754,143 @@ static void go_wake(const void *key, bool all) {
     }
   }
 }
+
+#ifdef GO_HAS_CALLBACKS
+/* Never follow the registration table as an ordinary heap object. The
+ * collector traces each closure, but the target is a weak reference. */
+typedef struct GoCallback {
+  struct GoCallback *next;
+  GoAny obj, fn;
+  GoSpan *span;
+  uint32_t index;
+  uint64_t id;
+  bool cleanup;
+} GoCallback;
+
+enum { GO_CALLBACK_BUCKETS = 1024 };
+
+static GoCallback *go_watchers[GO_CALLBACK_BUCKETS], *go_pending, *go_pending_last;
+static uint64_t go_callback_id;
+static GoFunc *go_callback_entry;
+
+static uint64_t gort_runtime_watch(GoAny obj, GoAny fn, bool cleanup, GoFunc *worker) {
+  uintptr_t offset = (uintptr_t)obj.data - GO_HEAP_BASE;
+  if (!obj.data || !go_pages || offset > UINT32_MAX) {
+    return 0;
+  }
+  GoSpan *span = go_pages[offset >> GO_PAGE_BITS];
+  if (!span) {
+    return 0; /* Static storage never becomes unreachable. */
+  }
+  uint32_t delta = (uint32_t)offset - span->start, index = delta / span->size;
+  if (index >= (uint32_t)span->count || (!cleanup && delta % span->size)) {
+    go_fatal("runtime.SetFinalizer: pointer not at beginning of allocated block");
+  }
+  uint32_t bucket = (uint32_t)go_mix(offset) & (GO_CALLBACK_BUCKETS - 1);
+  GoCallback **head = &go_watchers[bucket];
+  if (!cleanup) {
+    for (GoCallback **at = head; *at; at = &(*at)->next) {
+      GoCallback *c = *at;
+      if (!c->cleanup && c->obj.data == obj.data) {
+        if (fn.t) {
+          go_fatal("runtime.SetFinalizer: finalizer already set");
+        }
+        *at = c->next;
+        free(c);
+        return 0;
+      }
+    }
+    if (!fn.t) {
+      return 0;
+    }
+  }
+  GoCallback *c = go_table(1, sizeof *c);
+  go_callback_entry = worker;
+  uint64_t id = ++go_callback_id * GO_CALLBACK_BUCKETS + bucket;
+  *c = (GoCallback){*head, obj, fn, span, index, id, cleanup};
+  *head = c;
+  return id;
+}
+
+static void gort_runtime_unwatch(uint64_t id) {
+  GoCallback **head = &go_watchers[id & (GO_CALLBACK_BUCKETS - 1)];
+  for (GoCallback **at = head; *at; at = &(*at)->next) {
+    GoCallback *c = *at;
+    if (c->id == id && c->cleanup) {
+      *at = c->next;
+      free(c);
+      return;
+    }
+  }
+}
+
+static void go_mark_callbacks(void) {
+  go_mark((uintptr_t)go_callback_entry);
+  for (GoCallback *c = go_pending; c; c = c->next) {
+    go_mark((uintptr_t)c->obj.data);
+    go_mark((uintptr_t)c->fn.data);
+  }
+  for (int i = 0; i < GO_CALLBACK_BUCKETS; i++) {
+    for (GoCallback *c = go_watchers[i]; c; c = c->next) {
+      go_mark((uintptr_t)c->fn.data);
+      /* If A points at B, run A's finalizer before B can be finalized. */
+      if (!c->cleanup && !c->span->plain) {
+        go_mark_range((uintptr_t)c->obj.data, c->span->size);
+      }
+    }
+  }
+  go_drain_marks();
+  /* Mark queued finalizers before checking cleanups on the same objects. */
+  for (int pass = 0; pass < 2; pass++) {
+    for (int i = 0; i < GO_CALLBACK_BUCKETS; i++) {
+      GoCallback **at = &go_watchers[i];
+      while (*at) {
+        GoCallback *c = *at;
+        if (c->cleanup != pass || go_marked(c->span, c->index)) {
+          at = &c->next;
+          continue;
+        }
+        *at = c->next;
+        if (c->cleanup) {
+          c->obj = (GoAny){0};
+        } else {
+          go_mark((uintptr_t)c->obj.data);
+        }
+        c->next = NULL;
+        if (go_pending_last) {
+          go_pending_last->next = c;
+        } else {
+          go_pending = c;
+        }
+        go_pending_last = c;
+      }
+    }
+  }
+}
+
+/* The sweep must have finished before allocating a worker stack. */
+static void go_start_callbacks(void) {
+  if (go_pending && !go_callback_worker) {
+    go_start(go_callback_entry);
+    go_callback_worker = go_last;
+  }
+}
+
+static bool gort_runtime_nextCallback(GoAny *obj, GoAny *fn) {
+  if (!go_pending) {
+    return false;
+  }
+  GoCallback *c = go_pending;
+  go_pending = c->next;
+  if (!go_pending) {
+    go_pending_last = NULL;
+  }
+  *obj = c->obj;
+  *fn = c->fn;
+  free(c);
+  return true;
+}
+#endif
 
 /* Force a use at the point of KeepAlive, even under optimization. Never
  * retain the object in the runtime after the call. */
@@ -2786,7 +2951,7 @@ static void gort_internal_poll_runtime_Semrelease(uint32_t *sema) {
   go_wake(sema, false);
 }
 
-#define gort_runtime_NumGoroutine() go_alive
+#define gort_runtime_NumGoroutine() (go_alive - (go_callback_worker != NULL))
 #define gort_sync_park(key) go_park(key)
 #define gort_sync_wake(key, all) go_wake(key, all)
 

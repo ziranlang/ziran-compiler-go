@@ -62,7 +62,10 @@ Programs that inspect callers or stacks get a source map and one frame chain
 per goroutine. `runtime.Callers` returns portable return PCs. `CallersFrames`
 resolves them to function names and source positions, including `//line`
 directives. Stack dumps omit argument values and native machine addresses.
-Internet sockets and finalizers are missing.
+On collecting hosts, `runtime.SetFinalizer` queues unreachable objects for
+serial processing on a separate goroutine. `runtime.AddCleanup` callbacks can
+be stopped before they are queued. Conservative scanning may keep an object
+alive beyond its last use, delaying callbacks. Internet sockets are missing.
 
 ```sh
 ../../../../../ziran run tests/poll_runtime.c  # descriptor and semaphore checks
@@ -72,8 +75,11 @@ python3 tests/check.py --zx --collect # force early collections
 python3 tests/check.py --go --part 0/8   # Go's own language tests
 ```
 
-`tests/failing.txt` lists the Go language tests that do not pass yet. The check
-fails when any other test fails.
+`--go` checks single-file `// run` cases from the toolchain's `test` directory
+and its `ken`, `interface`, `typeparam`, `chan` and `fixedbugs` subdirectories
+using an unoptimized host C build. `tests/failing.txt` tracks known failures
+in this selection. The check fails on any additional failure. This selection
+excludes package suites and other directives such as `// errorcheck`.
 
 ## Library benchmarks
 

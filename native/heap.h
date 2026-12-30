@@ -256,6 +256,18 @@ static void go_mark_range(uintptr_t at, size_t size) {
   }
 }
 
+static void go_drain_marks(void) {
+  while (go_marking_count) {
+    GoPiece piece = go_marking[--go_marking_count];
+    go_mark_range(GO_HEAP_BASE + piece.at, piece.size);
+  }
+}
+
+#ifdef GO_HAS_CALLBACKS
+static void go_mark_callbacks(void);
+static void go_start_callbacks(void);
+#endif
+
 /* Marks what the program can still reach. False when the host does not know. */
 static bool go_mark_live(void) {
 #ifdef GO_ON_ZX
@@ -282,10 +294,10 @@ static bool go_mark_live(void) {
   go_host_roots();
 #endif
   go_mark_globals();
-  while (go_marking_count) {
-    GoPiece piece = go_marking[--go_marking_count];
-    go_mark_range(GO_HEAP_BASE + piece.at, piece.size);
-  }
+#ifdef GO_HAS_CALLBACKS
+  go_mark_callbacks();
+#endif
+  go_drain_marks();
   return true;
 }
 
@@ -341,6 +353,9 @@ static void go_collect(void) {
   go_allocated = 0;
   int64_t more = go_heap_percent < 0 ? INT64_MAX : go_live / 100 * go_heap_percent;
   go_heap_limit = more > GO_HEAP_MINIMUM ? more : GO_HEAP_MINIMUM;
+#ifdef GO_HAS_CALLBACKS
+  go_start_callbacks();
+#endif
 }
 
 /* The next objects in a row that nothing uses. */

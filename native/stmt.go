@@ -91,7 +91,7 @@ func (f *fn) stmt(s ast.Stmt) {
 		}
 		f.line("go_defer(%s, %s, %s, %t);", f.frame, record, closure, f.recovers(s.Call))
 	case *ast.GoStmt:
-		f.line("go_start(%s);", f.later(s.Call, false, false))
+		f.line("go_launch(%s);", f.later(s.Call, false, false))
 	case *ast.SendStmt:
 		elem := under(f.t(s.Chan)).(*types.Chan).Elem()
 		c := f.tmp(f.t(s.Chan), f.expr(s.Chan))
@@ -995,7 +995,7 @@ func (f *fn) typeSwitch(s *ast.TypeSwitchStmt, label string) {
 // lives in the function itself when it runs at most ONCE before the end of it.
 func (f *fn) later(call *ast.CallExpr, once, deferred bool) string {
 	if literal, ok := ast.Unparen(call.Fun).(*ast.FuncLit); ok && len(call.Args) == 0 && f.sigOf(call.Fun).Results().Len() == 0 {
-		f.onStack = once
+		f.onStack, f.launch = once, !deferred
 		return f.expr(literal)
 	}
 	name := f.next("deferred")
@@ -1033,7 +1033,7 @@ func (f *fn) later(call *ast.CallExpr, once, deferred bool) string {
 		if value := inner.call(&plainCall, true); value != "" {
 			inner.line("%s;", value)
 		}
-		f.onStack = once
+		f.onStack, f.launch = once, !deferred
 		f.closure(name, env, fields, stores, "void", nil, inner.text())
 		return "(GoFunc *)" + env
 	}
@@ -1046,7 +1046,12 @@ func (f *fn) later(call *ast.CallExpr, once, deferred bool) string {
 	}
 	body := f.callWith(call, keep, inner)
 	inner.line("%s;", body)
-	f.onStack = once
+	if !deferred && len(fields) > 0 {
+		// Only this invocation uses the argument record. Its goroutine can
+		// remain visible to a conservative scan after it has finished.
+		inner.line("go_zero(env, sizeof *env);")
+	}
+	f.onStack, f.launch = once, !deferred
 	f.closure(name, env, fields, stores, "void", nil, inner.text())
 	return "(GoFunc *)" + env
 }
@@ -1062,6 +1067,9 @@ func (f *fn) closure(name, env string, fields, stores []string, result string, p
 		f.onStack = false
 		f.hoisted = append(f.hoisted, fmt.Sprintf("struct %s %s_at;", kind, env))
 		f.line("struct %s *%s = &%s_at;", kind, env, env)
+	} else if f.launch {
+		f.launch = false
+		f.line("struct %s *%s = go_launch_env(sizeof(struct %s));", kind, env, kind)
 	} else {
 		f.line("struct %s *%s = go_new(sizeof(struct %s));", kind, env, kind)
 	}

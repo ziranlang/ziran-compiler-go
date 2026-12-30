@@ -92,9 +92,8 @@ func Stack(buf []byte, all bool) int {
 	return traceStack(&buf[0], len(buf), all)
 }
 func KeepAlive(any)
-func SetFinalizer(obj any, finalizer any) {}
-func GOMAXPROCS(int) int                  { return 1 }
-func NumCPU() int                         { return 1 }
+func GOMAXPROCS(int) int { return 1 }
+func NumCPU() int        { return 1 }
 func GC()
 func Version() string { return "go1.27.4" }
 
@@ -141,10 +140,3 @@ func ReadMemStats(m *MemStats) {
 }
 
 var MemProfileRate int
-
-type Cleanup struct{ _ int }
-
-func (c Cleanup) Stop() {}
-
-// AddCleanup accepts work for collected memory, which nothing collects yet.
-func AddCleanup[T, S any](p *T, f func(S), arg S) Cleanup { return Cleanup{} }

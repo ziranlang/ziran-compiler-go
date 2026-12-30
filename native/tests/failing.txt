@@ -1,4 +1,3 @@
-deferfin.go
 finprofiled.go
 fixedbugs/issue15002.go
 fixedbugs/issue16037_run.go
@@ -9,7 +8,6 @@ fixedbugs/issue38093.go
 fixedbugs/issue45045.go
 fixedbugs/issue46725.go
 fixedbugs/issue54343.go
-fixedbugs/issue5493.go
 fixedbugs/issue56990.go
 fixedbugs/issue57823.go
 fixedbugs/issue73748a.go
@@ -18,12 +16,10 @@ fixedbugs/issue79874.go
 fixedbugs/issue8606b.go
 fixedbugs/issue9321.go
 heapsampling.go
-mallocfin.go
 maplinear.go
 nilptr.go
 nosplit.go
 recover4.go
 stackobj3.go
 stackobj.go
-tinyfin.go
 typeparam/chans.go
