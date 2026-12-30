@@ -114,6 +114,8 @@ type Type interface {
 	Implements(u Type) bool
 	AssignableTo(u Type) bool
 	ConvertibleTo(u Type) bool
+	CanSeq() bool
+	CanSeq2() bool
 	Comparable() bool
 	Bits() int
 	ChanDir() ChanDir

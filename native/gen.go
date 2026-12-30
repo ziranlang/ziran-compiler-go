@@ -233,10 +233,15 @@ func generate(p *program, main *pkg, header string, sources *sourceMap, callback
 	}
 	g.describe(&described)
 	runtime := p.packages["runtime"]
-	used := func(name string) bool {
-		fn, ok := runtime.types.Scope().Lookup(name).(*types.Func)
+	reached := func(path, name string) bool {
+		pkg := p.packages[path]
+		if pkg == nil || pkg.types == nil {
+			return false
+		}
+		fn, ok := pkg.types.Scope().Lookup(name).(*types.Func)
 		return ok && len(g.instances[fn]) != 0
 	}
+	used := func(name string) bool { return reached("runtime", name) }
 	// Only programs reaching the stack API need a frame chain and source map.
 	trace := used("tracePCs") || used("traceInfo") || used("traceStack")
 	if sources == nil && trace || !callbacks && used("watch") {
@@ -251,16 +256,11 @@ func generate(p *program, main *pkg, header string, sources *sourceMap, callback
 	if used("watch") || used("unwatch") {
 		header = "#define GO_HAS_CALLBACKS 1\n" + header
 	}
-	if used("Goexit") {
+	if used("Goexit") || reached("iter", "goexit") {
 		header = "#define GO_HAS_EXIT 1\n" + header
 	}
-	if pkg := p.packages["syscall"]; pkg != nil && pkg.types != nil {
-		for _, name := range []string{"mapMemory", "protectMemory", "unmapMemory"} {
-			if fn, ok := pkg.types.Scope().Lookup(name).(*types.Func); ok && len(g.instances[fn]) != 0 {
-				header = "#define GO_HAS_MMAP 1\n" + header
-				break
-			}
-		}
+	if reached("syscall", "mapMemory") || reached("syscall", "protectMemory") || reached("syscall", "unmapMemory") {
+		header = "#define GO_HAS_MMAP 1\n" + header
 	}
 	if used("GOROOT") {
 		root := filepath.Dir(filepath.Dir(runtime.Dir))

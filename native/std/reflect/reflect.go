@@ -57,6 +57,8 @@ func TypeFor[T any]() Type                 { return reflectlite.TypeFor[T]() }
 func PointerTo(t Type) Type                { return reflectlite.PointerTo(t) }
 func PtrTo(t Type) Type                    { return reflectlite.PtrTo(t) }
 func SliceOf(t Type) Type                  { return reflectlite.SliceOf(t) }
+func ChanOf(dir ChanDir, elem Type) Type   { return reflectlite.ChanOf(dir, elem) }
+func MakeChan(t Type, n int) Value         { return reflectlite.MakeChan(t, n) }
 func MapOf(k, e Type) Type                 { return reflectlite.MapOf(k, e) }
 func ValueOf(i any) Value                  { return reflectlite.ValueOf(i) }
 func Indirect(v Value) Value               { return reflectlite.Indirect(v) }

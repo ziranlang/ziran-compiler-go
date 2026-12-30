@@ -108,7 +108,7 @@ func (p *program) load(dir string, args []string) error {
 		known["internal/runtime/sys"] = true
 		extra = append(extra, "internal/runtime/sys")
 	}
-	for _, path := range []string{"runtime", "strconv"} {
+	for _, path := range []string{"runtime", "strconv", "iter"} {
 		if !known[path] {
 			known[path] = true
 			extra = append(extra, path)
@@ -181,7 +181,10 @@ func (p *program) check(path string) (*types.Package, error) {
 	}
 	files := p.replaced(path)
 	edwards := item.Standard && path == "crypto/internal/fips140/edwards25519"
-	if files == nil || edwards || item.Standard && (path == "os" || path == "internal/syscall/unix" || path == "net") {
+	if item.Standard && path == "internal/reflectlite" {
+		files = append(files, filepath.Join(item.Dir, "..", "..", "reflect", "iter.go"))
+	}
+	if files == nil || edwards || item.Standard && (path == "iter" || path == "os" || path == "internal/syscall/unix" || path == "net") {
 		for _, name := range item.GoFiles {
 			// Keep the installed toolchain's directory traversal, symlink
 			// resolution and inode comparisons. Only the descriptor operations
@@ -209,6 +212,12 @@ func (p *program) check(path string) (*types.Package, error) {
 		file, err := parser.ParseFile(p.fset, name, nil, parser.SkipObjectResolution|parser.ParseComments)
 		if err != nil {
 			return nil, err
+		}
+		if item.Standard && path == "internal/reflectlite" {
+			file.Name.Name = "reflectlite"
+		}
+		if item.Standard && path == "iter" && filepath.Base(name) == "iter.go" {
+			adaptIterator(file)
 		}
 		// Keep Go's implementation for single-use public keys. The overlay
 		// shares its point operations and fixed-base tables for repeated keys.
@@ -347,4 +356,37 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+}
+
+// Retain iter.Pull and Pull2 from the installed toolchain. The scheduler
+// supplies their coroutine primitives. Goexit is reached directly because
+// runtime itself imports reflectlite, which uses iter.Seq.
+func adaptIterator(file *ast.File) {
+	file.Decls = slices.DeleteFunc(file.Decls, func(d ast.Decl) bool {
+		switch d := d.(type) {
+		case *ast.FuncDecl:
+			return d.Name.Name == "newcoro" || d.Name.Name == "coroswitch"
+		case *ast.GenDecl:
+			d.Specs = slices.DeleteFunc(d.Specs, func(s ast.Spec) bool {
+				switch s := s.(type) {
+				case *ast.TypeSpec:
+					return s.Name.Name == "coro"
+				case *ast.ImportSpec:
+					return s.Path.Value == `"runtime"`
+				}
+				return false
+			})
+			return len(d.Specs) == 0
+		}
+		return false
+	})
+	file.Imports = slices.DeleteFunc(file.Imports, func(i *ast.ImportSpec) bool { return i.Path.Value == `"runtime"` })
+	ast.Inspect(file, func(n ast.Node) bool {
+		if c, ok := n.(*ast.CallExpr); ok {
+			if s, ok := c.Fun.(*ast.SelectorExpr); ok && s.Sel.Name == "Goexit" {
+				c.Fun = &ast.Ident{NamePos: s.Pos(), Name: "goexit"}
+			}
+		}
+		return true
+	})
 }

@@ -2335,6 +2335,8 @@ static void go_ready(GoRoutine *g) {
 }
 
 #ifdef GO_HAS_EXIT
+#define gort_iter_goexit gort_runtime_Goexit
+
 static _Noreturn void gort_runtime_Goexit(void) {
   /* Exit abandons all active panics. A new panic may still be recovered
    * by a remaining defer. Continue exiting there instead of returning to
@@ -3297,6 +3299,28 @@ static inline int64_t go_chan_len(GoChan *c) {
 
 static inline int64_t go_chan_cap(GoChan *c) {
   return c ? c->room : 0;
+}
+
+#define gort_internal_reflectlite_newChan go_chan_new
+#define gort_internal_reflectlite_closeChan go_close
+#define gort_internal_reflectlite_lenChan go_chan_len
+#define gort_internal_reflectlite_capChan go_chan_cap
+
+static bool gort_internal_reflectlite_sendChan(GoChan *c, void *data, bool wait) {
+  if (!wait) {
+    return c && go_try_send(c, data);
+  }
+  go_send(c, data);
+  return true;
+}
+
+/* -1 means no value was ready. A closed channel returns its typed zero. */
+static int64_t gort_internal_reflectlite_recvChan(GoChan *c, void *data, bool wait) {
+  if (wait) {
+    return go_receive(c, data);
+  }
+  bool ok;
+  return c && go_try_receive(c, data, &ok) ? (int64_t)ok : -1;
 }
 
 static void go_wake_sleeper(void *env, GoAny arg, uint64_t a, int64_t b) {

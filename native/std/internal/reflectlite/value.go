@@ -268,6 +268,8 @@ func (v Value) header() *[]byte { return (*[]byte)(v.p) }
 
 func (v Value) Len() int {
 	switch v.Kind() {
+	case Chan:
+		return lenChan(v.word())
 	case Slice:
 		return len(*v.header())
 	case String:
@@ -287,6 +289,8 @@ func (v Value) Len() int {
 
 func (v Value) Cap() int {
 	switch v.Kind() {
+	case Chan:
+		return capChan(v.word())
 	case Slice:
 		return cap(*v.header())
 	case Array:
@@ -344,16 +348,40 @@ func (v Value) Field(i int) Value {
 }
 
 func (v Value) FieldByIndex(index []int) Value {
+	if len(index) == 1 {
+		return v.Field(index[0])
+	}
+	if v.Kind() != Struct {
+		v.wrong("FieldByIndex")
+	}
+	x, err := v.FieldByIndexErr(index)
+	if err != nil {
+		panic("reflect: indirection through nil pointer to embedded struct")
+	}
+	return x
+}
+
+type fieldError string
+
+func (e fieldError) Error() string { return string(e) }
+
+func (v Value) FieldByIndexErr(index []int) (Value, error) {
+	if len(index) == 1 {
+		return v.Field(index[0]), nil
+	}
+	if v.Kind() != Struct {
+		v.wrong("FieldByIndexErr")
+	}
 	for i, x := range index {
-		if i > 0 && v.Kind() == Pointer {
+		if i > 0 && v.Kind() == Pointer && v.t.elem.Kind() == Struct {
 			if v.IsNil() {
-				panic("reflect: indirection through nil pointer to embedded struct")
+				return Value{}, fieldError("reflect: indirection through nil pointer to embedded struct field " + v.t.elem.Name())
 			}
 			v = v.Elem()
 		}
 		v = v.Field(x)
 	}
-	return v
+	return v, nil
 }
 
 func (v Value) FieldByName(name string) Value {
@@ -516,22 +544,37 @@ func (v Value) Slice(i, j int) Value {
 		*s = (*(*string)(v.p))[i:j]
 		return Value{v.t, unsafe.Pointer(s), v.f & hidden}
 	case Slice, Array:
-		from, room, t := v.p, v.t.length, v.t
-		if v.Kind() == Slice {
-			from, room = v.word(), v.Cap()
-		} else {
-			if !v.CanAddr() {
-				panic("reflect.Value.Slice: slice of unaddressable array")
-			}
-			t = SliceOf(v.t.elem).common()
-		}
-		if i < 0 || j < i || j > room {
-			panic("reflect.Value.Slice: slice index out of bounds")
-		}
-		return Value{t, sliceOf(unsafe.Add(from, i*v.t.elem.size), j-i, room-i), v.f & hidden}
+		return v.slice("Slice", i, j, v.Cap())
 	}
 	v.wrong("Slice")
 	return Value{}
+}
+
+func (v Value) Slice3(i, j, k int) Value {
+	if v.Kind() != Slice && v.Kind() != Array {
+		v.wrong("Slice3")
+	}
+	return v.slice("Slice3", i, j, k)
+}
+
+func (v Value) slice(op string, i, j, k int) Value {
+	from, t := v.p, v.t
+	if v.Kind() == Slice {
+		from = v.word()
+	} else {
+		if !v.CanAddr() {
+			panic("reflect.Value." + op + ": slice of unaddressable array")
+		}
+		t = SliceOf(v.t.elem).common()
+	}
+	if i < 0 || j < i || k < j || k > v.Cap() {
+		panic("reflect.Value." + op + ": slice index out of bounds")
+	}
+	// A zero-capacity slice must not point past the backing allocation.
+	if k > i {
+		from = unsafe.Add(from, i*v.t.elem.size)
+	}
+	return Value{t, sliceOf(from, j-i, k-i), v.f & hidden}
 }
 
 func sliceOf(p unsafe.Pointer, n, c int) unsafe.Pointer {
