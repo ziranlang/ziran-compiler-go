@@ -16,7 +16,6 @@ fixedbugs/issue79874.go
 fixedbugs/issue8606b.go
 fixedbugs/issue9321.go
 heapsampling.go
-maplinear.go
 nilptr.go
 nosplit.go
 recover4.go

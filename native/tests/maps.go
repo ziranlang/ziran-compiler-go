@@ -111,7 +111,49 @@ func clone() {
 	fmt.Println(len(other), sum)
 }
 
+func replaceKeys() {
+	zeros := map[float64]int{0: 1}
+	zeros[math.Copysign(0, -1)]++
+	for k, v := range zeros {
+		fmt.Println(math.Signbit(k), v, zeros[0])
+	}
+	keys := make(map[any]int)
+	for i := range 512 {
+		keys[[1]float32{float32(math.NaN())}] = i
+		keys[complex(1, math.NaN())] = i
+	}
+	sum := 0
+	for _, v := range maps.Clone(keys) {
+		sum += v
+	}
+	fmt.Println(len(keys), sum)
+}
+
+func drain() {
+	m := make(map[int]int, 64)
+	for round := range 4 {
+		for i := range 50 {
+			m[i] = i + round
+		}
+		delete(m, 3)
+		sum := 0
+		for range 49 {
+			for k, v := range m {
+				sum += v
+				delete(m, k)
+				break
+			}
+		}
+		fmt.Println(sum, len(m))
+		if round == 2 {
+			clear(m)
+		}
+	}
+}
+
 func main() {
+	replaceKeys()
+	drain()
 	clone()
 	grow()
 	readKeys()

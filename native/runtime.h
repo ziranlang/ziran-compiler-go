@@ -845,6 +845,16 @@ static void go_check_key(const GoType *t, const void *key) {
   }
 }
 
+/* Equal zeros share a hash. Each NaN is unequal even to itself, so spread
+ * repeated insertions of the same NaN across different probe chains. */
+static inline uint64_t go_float_key(double x) {
+  static uint64_t nan_sequence;
+  if (x != x) {
+    return ++nan_sequence;
+  }
+  return x == 0 ? 0 : go_bits64(x);
+}
+
 static uint64_t go_hash(const GoType *t, const void *p) {
   uint64_t h = 0;
   switch (t->kind) {
@@ -854,17 +864,17 @@ static uint64_t go_hash(const GoType *t, const void *p) {
   }
   case GO_FLOAT32: {
     double x = *(const float *)p;
-    return go_mix(x == 0 ? 0 : go_bits64(x));
+    return go_mix(go_float_key(x));
   }
   case GO_FLOAT64: {
     double x = *(const double *)p;
-    return go_mix(x == 0 ? 0 : go_bits64(x));
+    return go_mix(go_float_key(x));
   }
   case GO_COMPLEX: {
     bool small = t->size == 8;
     double re = small ? ((const float *)p)[0] : ((const double *)p)[0],
            im = small ? ((const float *)p)[1] : ((const double *)p)[1];
-    return go_mix(go_mix(re == 0 ? 0 : go_bits64(re)) ^ (im == 0 ? 0 : go_bits64(im)));
+    return go_mix(go_mix(go_float_key(re)) ^ go_float_key(im));
   }
   case GO_INTERFACE: {
     GoAny v = *(const GoAny *)p;
@@ -913,6 +923,7 @@ typedef struct GoMap {
   const GoType *key, *elem;
   int64_t plain; /* GO_INT for keys of 8 bytes, GO_STRING, or zero. */
   int64_t live, used, room, value_at, stride;
+  int64_t first;    /* Skip the deleted prefix when starting a new range. */
   uint32_t *hashes; /* Zero marks a deleted entry. */
   char *entries;
   uint64_t *slots;
@@ -992,6 +1003,7 @@ static void go_map_rebuild(GoMap *m) {
   m->entries = entries;
   m->hashes = hashes;
   m->room = room;
+  m->first = 0;
   m->used = m->live;
 }
 
@@ -1139,7 +1151,10 @@ static void *go_map_put(GoMap *m, const void *key) {
   uint32_t at = m->slots ? go_map_at(m, key, hash) : 0;
   if (m->slots && m->slots[at]) {
     int64_t i = (int64_t)(uint32_t)m->slots[at] - 1;
-    return m->entries + i * m->stride + m->value_at;
+    /* Equal keys can have different backing storage or zero signs. */
+    char *entry = m->entries + i * m->stride;
+    go_move(entry, key, m->key->size);
+    return entry + m->value_at;
   }
   char *entry = go_map_insert(m, hash, at);
   memcpy(entry, key, (size_t)m->key->size);
@@ -1160,6 +1175,11 @@ static void go_map_delete(GoMap *m, const void *key) {
   m->hashes[i] = 0;
   memset(m->entries + i * m->stride, 0, (size_t)m->stride);
   m->live--;
+  if (i == m->first) {
+    while (m->first < m->used && !m->hashes[m->first]) {
+      ++m->first;
+    }
+  }
 }
 
 static void go_map_clear(GoMap *m) {
@@ -1169,7 +1189,7 @@ static void go_map_clear(GoMap *m) {
   m->slots = 0;
   m->hashes = 0;
   m->entries = 0;
-  m->live = m->used = m->room = 0;
+  m->first = m->live = m->used = m->room = 0;
 }
 
 static inline int64_t go_map_len(GoMap *m) {
@@ -1185,6 +1205,9 @@ static inline void *go_map_value(GoMap *m, int64_t i) {
 }
 
 static bool go_map_next(GoMap *m, int64_t *i) {
+  if (m && *i < m->first) {
+    *i = m->first;
+  }
   while (m && *i < m->used && !m->hashes[*i]) {
     ++*i;
   }
