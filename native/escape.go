@@ -467,6 +467,12 @@ func (f *fn) findBoxed(root ast.Node) {
 		f.boxed[v] = changed[v] || taken[v] != nil || v.Kind() == types.ResultVar || size(v) > copyLimit
 	}
 	for v, follow := range taken {
+		// With finalizers an addressable object containing pointers needs a
+		// separate lifetime from the slot that holds its address. Aliases keep
+		// the cell alive after the declaring function stops using it.
+		if f.g.callbacks && !pointerless(subst(v.Type(), f.with)) {
+			f.boxed[v] = true
+		}
 		if f.boxed[v] {
 			continue
 		}

@@ -41,12 +41,17 @@ func (f *fn) call(e *ast.CallExpr, discard bool) string {
 	}
 	// The receiver can panic before the call. Nested arguments can change the active line.
 	f.traceAt(e.Lparen)
+	start := len(f.temps)
 	value := f.callWith(e, func(_ types.Type, v string) string { return v }, f)
 	f.traceAt(e.Lparen)
 	if results := f.sigOf(fun).Results(); results.Len() == 0 || discard {
 		return value
 	}
-	return f.tmp(f.t(e), value)
+	result := f.next("t")
+	f.line("%s %s = %s;", f.g.c(f.t(e)), result, value)
+	f.releaseTemps(start)
+	f.temporary(result, f.t(e))
+	return result
 }
 
 // Resolve only the supported constant Linux traps. Other raw syscalls must
@@ -84,6 +89,9 @@ func (f *fn) callWith(e *ast.CallExpr, keep keeper, inner *fn) string {
 	sig := f.sigOf(fun)
 	object, name := f.callTarget(fun, e.Args)
 	if object != nil {
+		if slot := f.lastPointer(e, sig); slot != "" {
+			return name + "(go_take_pointer(&" + slot + "))"
+		}
 		// Boxing a pointer here leaves a second root in the caller's frame.
 		if inner == f && qualified(object) == "runtime.KeepAlive" && len(e.Args) == 1 && pointee(f.t(e.Args[0])) != nil {
 			return "go_keep(" + f.expr(e.Args[0]) + ")"

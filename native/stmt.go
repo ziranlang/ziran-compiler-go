@@ -24,6 +24,13 @@ func (f *fn) braces(list []ast.Stmt) {
 
 func (f *fn) stmt(s ast.Stmt) {
 	f.traceAt(s.Pos())
+	if f.g.callbacks {
+		switch s.(type) {
+		case *ast.AssignStmt, *ast.DeclStmt, *ast.IncDecStmt, *ast.ExprStmt, *ast.SendStmt, *ast.GoStmt:
+			f.temps = []string{}
+			defer func() { f.releaseTemps(0); f.temps = nil }()
+		}
+	}
 	label := f.label
 	f.label = ""
 	switch s := s.(type) {
@@ -140,7 +147,7 @@ func (f *fn) conditional(s *ast.IfStmt) {
 				break
 			}
 		} else {
-			f.line("if (%s) {", f.expr(s.Cond))
+			f.line("if (%s) {", f.condition(s.Cond))
 			f.block(s.Body.List)
 			if chain {
 				if done == "" {
@@ -586,6 +593,7 @@ func (f *fn) hold(at int, values []string, kind func(int) types.Type) {
 			continue
 		}
 		name := f.next("t")
+		f.temporary(name, kind(i))
 		lines = append(lines, fmt.Sprintf("%s %s = %s;", f.g.c(kind(i)), name, value))
 		values[i] = name
 	}
@@ -1073,6 +1081,7 @@ func (f *fn) closure(name, env string, fields, stores []string, result string, p
 	} else {
 		f.line("struct %s *%s = go_new(sizeof(struct %s));", kind, env, kind)
 	}
+	f.temporary(env, types.Typ[types.UnsafePointer])
 	f.line("%s->head.code = K_%s;", env, name)
 	kinds := make([]string, len(params))
 	for i, p := range params {

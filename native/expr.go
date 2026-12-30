@@ -348,6 +348,7 @@ func (f *fn) composite(e *ast.CompositeLit, t types.Type) string {
 		}
 		target := ""
 		value := f.next("t")
+		f.temporary(value, t)
 		if s, ok := u.(*types.Slice); ok {
 			elem = s.Elem()
 			// Constant tables of plain numbers and text need no code.
@@ -417,6 +418,7 @@ func (f *fn) makeMap(u *types.Map, size string) string {
 
 func (f *fn) addressOf(value string, t types.Type) string {
 	p := f.next("p")
+	f.temporary(p, types.NewPointer(t))
 	f.line("%s *%s = %s;", f.g.c(t), p, f.g.allocate(t, ""))
 	f.line("*%s = %s;", p, value)
 	return p
@@ -789,6 +791,7 @@ func (f *fn) textOperand(e ast.Expr, borrow bool) string {
 func (f *fn) binaryExpr(e *ast.BinaryExpr) string {
 	if e.Op == token.LAND || e.Op == token.LOR {
 		left := f.expr(e.X)
+		start := len(f.temps)
 		lines, right := f.capture(func() string { return f.expr(e.Y) })
 		if len(lines) == 0 {
 			return fmt.Sprintf("(%s %s %s)", left, e.Op, right)
@@ -802,6 +805,7 @@ func (f *fn) binaryExpr(e *ast.BinaryExpr) string {
 		}
 		f.out = append(f.out, lines...)
 		f.line("%s = %s;", value, right)
+		f.releaseTemps(start)
 		f.line("}")
 		return value
 	}
@@ -973,6 +977,7 @@ func (f *fn) convert(value string, from, to types.Type) string {
 			return fmt.Sprintf("((GoAny){%s, (void *)%s})", d, paren(value))
 		}
 		box := f.next("p")
+		f.temporary(box, types.NewPointer(from))
 		f.line("%s *%s = %s;", f.g.c(from), box, f.g.allocate(from, ""))
 		f.line("*%s = %s;", box, value)
 		return fmt.Sprintf("((GoAny){%s, %s})", d, box)

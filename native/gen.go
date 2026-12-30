@@ -23,6 +23,7 @@ type instance struct {
 }
 
 type gen struct {
+	callbacks       bool
 	sources         *sourceMap
 	p               *program
 	serial          int
@@ -59,6 +60,9 @@ type gen struct {
 
 // A fn emits one C function.
 type fn struct {
+	temps               []string
+	lastCall            *ast.CallExpr
+	lastVars            []*types.Var
 	entry, literalCount int
 	sourceName          string
 
@@ -102,11 +106,11 @@ type scope struct {
 }
 
 func compile(p *program, main *pkg, header string) []byte {
-	return generate(p, main, header, nil)
+	return generate(p, main, header, nil, false)
 }
 
-func generate(p *program, main *pkg, header string, sources *sourceMap) []byte {
-	g := &gen{p: p, localDefs: map[*types.Func][]localDef{}, sources: sources, records: map[string][]*ctype{}, descriptors: map[string][]*ctype{},
+func generate(p *program, main *pkg, header string, sources *sourceMap, callbacks bool) []byte {
+	g := &gen{callbacks: callbacks, p: p, localDefs: map[*types.Func][]localDef{}, sources: sources, records: map[string][]*ctype{}, descriptors: map[string][]*ctype{},
 		wrappers: map[wrapperKey]string{}, shapes: map[string]*shape{}, called: map[string]bool{}, declared: map[*types.Func]*ast.FuncDecl{},
 		home: map[*types.Package]*pkg{}, linked: map[string]*types.Func{}, instances: map[*types.Func][]*instance{},
 		globals: map[*types.Var]string{}, values: map[string]string{},
@@ -234,8 +238,12 @@ func generate(p *program, main *pkg, header string, sources *sourceMap) []byte {
 		return ok && len(g.instances[fn]) != 0
 	}
 	// Only programs reaching the stack API need a frame chain and source map.
-	if sources == nil && (used("tracePCs") || used("traceInfo") || used("traceStack")) {
-		return generate(p, main, header, newSourceMap())
+	trace := used("tracePCs") || used("traceInfo") || used("traceStack")
+	if sources == nil && trace || !callbacks && used("watch") {
+		if trace {
+			sources = newSourceMap()
+		}
+		return generate(p, main, header, sources, used("watch"))
 	}
 	if sources != nil {
 		header = fmt.Sprintf("#define GO_SITE_COUNT %d\n", len(sources.sites)) + header
@@ -582,7 +590,7 @@ func (f *fn) body(kind *ast.FuncType, body *ast.BlockStmt) {
 	}
 	results := subst(f.sig.Results(), f.with).(*types.Tuple)
 	if !f.deferred {
-		f.block(body.List)
+		f.statements(body)
 		if results.Len() == 0 {
 			f.traceEnd()
 		}
@@ -619,7 +627,7 @@ func (f *fn) body(kind *ast.FuncType, body *ast.BlockStmt) {
 			f.line("go_enter(&frame, 0);")
 			f.line("{")
 		}
-		f.block(body.List)
+		f.statements(body)
 		f.traceAt(body.Rbrace)
 		f.line("goto done;")
 		f.line("}")
@@ -778,6 +786,7 @@ func (f *fn) text() string {
 
 func (f *fn) tmp(t types.Type, value string) string {
 	name := f.next("t")
+	f.temporary(name, t)
 	f.line("%s %s = %s;", f.g.c(t), name, value)
 	return name
 }
@@ -798,6 +807,9 @@ func (f *fn) param(object types.Object, name string) {
 	}
 	if f.boxed[object] {
 		f.local(object, name)
+		if f.g.callbacks && !pointerless(subst(object.Type(), f.with)) {
+			f.line("go_zero(&%s, sizeof %s);", name, name)
+		}
 	} else {
 		f.names[object] = name
 	}
@@ -842,6 +854,9 @@ func (g *gen) initializer(item *pkg, init *types.Initializer) string {
 	name := f.next("init")
 	f.traceStart(name, item.types.Path()+".init", init.Rhs.Pos())
 	f.findBoxed(init.Rhs)
+	if g.callbacks {
+		f.temps = []string{}
+	}
 	if len(init.Lhs) == 1 {
 		v := init.Lhs[0]
 		value := f.convert(f.expr(init.Rhs), f.t(init.Rhs), v.Type())
@@ -859,6 +874,7 @@ func (g *gen) initializer(item *pkg, init *types.Initializer) string {
 			}
 		}
 	}
+	f.releaseTemps(0)
 	f.traceEnd()
 	fmt.Fprintf(&g.prototypes, "static void %s(void);\n", name)
 	fmt.Fprintf(&g.code, "static void %s(void) {\n%s}\n\n", name, f.text())

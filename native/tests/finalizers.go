@@ -34,7 +34,28 @@ func install(ready chan struct{}) {
 	close(ready)
 }
 
+// Releasing stale stack copies must leave borrowed storage and captures intact.
+func aliases() (result *resource) {
+	var slots [2]*resource
+	slots[1] = &resource{}
+	view := slots[:]
+	ptr := &view[1]
+	get := func() *resource { return *ptr }
+	defer func() { result.values[0] += 2 }()
+	for i := range 3 {
+		if i != 0 && get().values[0] != i {
+			panic("lost borrowed value")
+		}
+		get().values[0]++
+		runtime.GC()
+	}
+	return get()
+}
+
 func main() {
+	if aliases().values[0] != 5 {
+		panic("lost named result")
+	}
 	var empty runtime.Cleanup
 	empty.Stop()
 	ready := make(chan struct{})

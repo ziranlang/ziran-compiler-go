@@ -185,6 +185,14 @@ static inline void go_zero(void *to, int64_t n) {
   }
 }
 
+/* Transfer the last reference in a caller's slot to a pointer argument. */
+static inline void *go_take_pointer(void *slot) {
+  void *p;
+  memcpy(&p, slot, sizeof p);
+  memset(slot, 0, sizeof p);
+  return p;
+}
+
 /* Panics and deferred calls. A panic calls what is deferred on top of the function
  * that panicked. Only a function that defers a call which may recover needs a place to
  * jump back to. */
