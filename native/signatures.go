@@ -20,6 +20,7 @@ func (p *program) syscallSignatures(item *pkg) ([]*ast.File, error) {
 	records := map[string]bool{
 		"Utsname": true, "IfInfomsg": true, "RtAttr": true, "NetlinkRouteAttr": true,
 		"Credential": true, "SysProcIDMap": true, "ProcAttr": true, "SysProcAttr": true,
+		"Cmsghdr": true, "SocketControlMessage": true, "Ucred": true,
 		"Timeval": true, "Rusage": true, "WaitStatus": true,
 		"Rlimit": true, "Conn": true, "RawConn": true, "Iovec": true, "Msghdr": true, "Dirent": true,
 	}
@@ -60,7 +61,7 @@ func (p *program) syscallSignatures(item *pkg) ([]*ast.File, error) {
 				continue
 			}
 			fn, ok := d.(*ast.FuncDecl)
-			if ok && fn.Body != nil && socketAddressFunction(fn) {
+			if ok && fn.Body != nil && socketFunction(fn) {
 				declarations = append(declarations, fn)
 				implemented = append(implemented, fn)
 				continue
@@ -80,7 +81,7 @@ func (p *program) syscallSignatures(item *pkg) ([]*ast.File, error) {
 			if len(implemented) > 0 {
 				item.files = append(item.files, &ast.File{Name: file.Name, Decls: implemented})
 				for _, imp := range file.Imports {
-					if imp.Path.Value == `"unsafe"` {
+					if imp.Path.Value == `"unsafe"` || (name == "sockcmsg_unix_other.go" && imp.Path.Value == `"runtime"`) {
 						declarations = append([]ast.Decl{&ast.GenDecl{Tok: token.IMPORT, Specs: []ast.Spec{imp}}}, declarations...)
 						file.Imports = []*ast.ImportSpec{imp}
 						break
@@ -98,12 +99,22 @@ func (p *program) syscallSignatures(item *pkg) ([]*ast.File, error) {
 
 // Use Go's own byte ordering, port validation, Unix name handling and
 // address decoding. Only the calls that consume the raw buffers belong in C.
-func socketAddressFunction(fn *ast.FuncDecl) bool {
+func socketFunction(fn *ast.FuncDecl) bool {
 	if fn.Recv != nil {
-		return fn.Name.Name == "sockaddr" || fn.Name.Name == "SetControllen"
+		if fn.Name.Name == "sockaddr" || fn.Name.Name == "SetControllen" {
+			return true
+		}
+		ptr, ok := fn.Recv.List[0].Type.(*ast.StarExpr)
+		if !ok {
+			return false
+		}
+		typ, ok := ptr.X.(*ast.Ident)
+		return ok && typ.Name == "Cmsghdr" && (fn.Name.Name == "SetLen" || fn.Name.Name == "data")
 	}
 	switch fn.Name.Name {
-	case "Sendmsg", "SendmsgN", "sendmsgN", "Recvmsg", "recvmsgRaw",
+	case "CmsgLen", "CmsgSpace", "cmsgAlignOf", "ParseSocketControlMessage", "socketControlMessageHeaderAndData",
+		"UnixRights", "ParseUnixRights", "UnixCredentials", "ParseUnixCredentials",
+		"Sendmsg", "SendmsgN", "sendmsgN", "Recvmsg", "recvmsgRaw",
 		"Bind", "Connect", "Recvfrom", "Sendto", "Getpeername", "Getsockname", "Accept", "Accept4", "anyToSockaddr":
 		return true
 	}
@@ -127,7 +138,9 @@ func selectSyscallData(group *ast.GenDecl, records map[string]bool) bool {
 			if _, literal := x.Values[0].(*ast.BasicLit); !literal {
 				continue
 			}
-			if x.Names[0].Name == "SOMAXCONN" || strings.HasPrefix(x.Names[0].Name, "SizeofSockaddr") {
+			name := x.Names[0].Name
+			if name == "SOMAXCONN" || strings.HasPrefix(name, "SizeofSockaddr") ||
+				name == "sizeofPtr" || name == "SizeofCmsghdr" || name == "SizeofUcred" {
 				specs = append(specs, x)
 				continue
 			}
@@ -136,7 +149,7 @@ func selectSyscallData(group *ast.GenDecl, records map[string]bool) bool {
 				continue
 			}
 			switch prefix {
-			case "SYS", "MSG", "AF", "DT", "IPPROTO", "IPV6", "IP", "TCP", "IFF", "IFLA":
+			case "SYS", "MSG", "SCM", "AF", "DT", "IPPROTO", "IPV6", "IP", "TCP", "IFF", "IFLA":
 				specs = append(specs, x)
 			}
 		}

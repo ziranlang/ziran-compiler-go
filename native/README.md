@@ -63,7 +63,10 @@ address queries, reads, writes, options and half-close. The `net` tests exercise
 Unix streams, listener deadlines, `ReadMsgUnix`, `WriteMsgUnix` and numeric
 address resolution. Direct `Syscall6` calls
 with constant `SYS_RECVMMSG` and `SYS_SENDMMSG` support scatter/gather batches.
-ZX rejects ancillary buffers and non-null receive timeouts with `ENOTSUP`.
+On ZX, single messages can carry `SCM_RIGHTS` for files and pipes. Socket and
+epoll descriptors cannot be passed. Go can encode and parse `Ucred` values,
+but ZX does not deliver credentials. Batched calls reject ancillary buffers
+and non-null receive timeouts with `ENOTSUP`.
 Other raw traps and dynamic syscall numbers fail at compile time.
 On Linux, `os.StartProcess`
 uses `posix_spawn` with arguments, environment, working directory and descriptor

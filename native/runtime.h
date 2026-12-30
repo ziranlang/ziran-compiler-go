@@ -1725,14 +1725,16 @@ static int64_t gort_syscall_splice(int64_t in, int64_t *from, int64_t out, int64
 #define gort_syscall_fchmod(fd, mode) go_or_error(fchmod((int)(fd), (mode_t)(mode)))
 #define gort_syscall_fchown(fd, uid, gid)                                              \
   go_or_error(fchown((int)(fd), (uid_t)(uid), (gid_t)(gid)))
-#define gort_syscall_ftruncate(fd, size) go_or_error(ftruncate((int)(fd), (off_t)(size)))
+#define gort_syscall_ftruncate(fd, size)                                               \
+  go_or_error(ftruncate((int)(fd), (off_t)(size)))
 
 static int64_t gort_internal_syscall_unix_setTimesAt(int64_t fd, GoString path,
                                                      int64_t asec, int64_t ans,
                                                      int64_t msec, int64_t mns,
                                                      int64_t flags, int now) {
   struct timespec times[2] = {{asec, ans}, {msec, mns}};
-  return go_or_error(utimensat((int)fd, go_c_path(path), now ? NULL : times, (int)flags));
+  return go_or_error(
+      utimensat((int)fd, go_c_path(path), now ? NULL : times, (int)flags));
 }
 
 #define gort_syscall_utimesNano(path, asec, ans, msec, mns)                            \
@@ -1793,13 +1795,77 @@ typedef struct {
   uint8_t pad[4];
 } GoBatchMessage;
 
+typedef struct {
+  uint64_t len;
+  int32_t level, type;
+} GoControl;
+
+/* The Go header has a 64-bit length and 8-byte alignment. For writes,
+ * repack each record without changing the caller's buffer. The C99 socket
+ * layer validates the descriptors and retains their open descriptions. */
+static int go_send_control(const GoMessage *h, struct msghdr *m) {
+  const unsigned char *src = h->control;
+  size_t left = (size_t)h->controllen;
+  unsigned char *dst = malloc(left);
+  if (!dst) {
+    return -ENOMEM;
+  }
+  m->msg_control = dst;
+  while (left >= sizeof(GoControl)) {
+    GoControl in;
+    memcpy(&in, src, sizeof in);
+    if (in.len < sizeof in || in.len > left) {
+      return -EINVAL;
+    }
+    size_t bytes = (size_t)in.len - sizeof in;
+    struct cmsghdr out = {CMSG_LEN(bytes), in.level, in.type};
+    memcpy(dst, &out, sizeof out);
+    memcpy(dst + CMSG_LEN(0), src + sizeof in, bytes);
+    dst += CMSG_SPACE(bytes);
+    m->msg_controllen += CMSG_SPACE(bytes);
+    uint64_t step = (in.len + 7) & ~UINT64_C(7);
+    if (step >= left) {
+      break;
+    }
+    src += (size_t)step;
+    left -= (size_t)step;
+  }
+  return 0;
+}
+
+/* C99 delivers all received rights in one record. Reserve the extra header
+ * bytes up front so it installs only as many descriptors as Go can return.
+ * The payload then lands in place, even for a non-padded last record. */
+static void go_receive_control(const GoMessage *h, struct msghdr *m) {
+  size_t extra = sizeof(GoControl) - CMSG_LEN(0);
+  if (h->controllen >= sizeof(GoControl)) {
+    m->msg_control = (unsigned char *)h->control + extra;
+    m->msg_controllen = (size_t)h->controllen - extra;
+  }
+}
+
+static void go_received_message(GoMessage *h, const struct msghdr *m) {
+  h->namelen = m->msg_namelen;
+  h->flags = m->msg_flags;
+  if (!m->msg_controllen) {
+    h->controllen = 0;
+    return;
+  }
+  struct cmsghdr in;
+  memcpy(&in, m->msg_control, sizeof in);
+  GoControl out = {sizeof out + in.cmsg_len - CMSG_LEN(0), in.cmsg_level, in.cmsg_type};
+  memcpy(h->control, &out, sizeof out);
+  uint64_t space = (out.len + 7) & ~UINT64_C(7);
+  if (space < h->controllen) {
+    h->controllen = space;
+  }
+}
+
 /* Go's sendmsgN and recvmsgRaw construct exactly one iovec. ZX size_t is
  * narrower than Go's uint64 lengths, so marshal the fields individually. */
 static int64_t go_transfer_message(bool send, int fd, GoMessage *h, int flags) {
-  if (h->controllen) {
-    return -ENOTSUP;
-  }
-  if (h->iovlen != 1 || !h->iov || h->iov->len > UINT32_MAX) {
+  if (h->iovlen != 1 || !h->iov || h->iov->len > UINT32_MAX ||
+      h->controllen > UINT32_MAX) {
     return -EMSGSIZE;
   }
   struct iovec v = {h->iov->base, (size_t)h->iov->len};
@@ -1808,10 +1874,21 @@ static int64_t go_transfer_message(bool send, int fd, GoMessage *h, int flags) {
   m.msg_namelen = h->namelen;
   m.msg_iov = &v;
   m.msg_iovlen = 1;
-  int64_t n = go_or_error(send ? sendmsg(fd, &m, flags) : recvmsg(fd, &m, flags));
-  if (!send && n >= 0) {
-    h->namelen = m.msg_namelen;
-    h->flags = m.msg_flags;
+  if (send) {
+    if (!h->controllen) {
+      return go_or_error(sendmsg(fd, &m, flags));
+    }
+    int64_t n = go_send_control(h, &m);
+    if (!n) {
+      n = go_or_error(sendmsg(fd, &m, flags));
+    }
+    free(m.msg_control);
+    return n;
+  }
+  go_receive_control(h, &m);
+  int64_t n = go_or_error(recvmsg(fd, &m, flags));
+  if (n >= 0) {
+    go_received_message(h, &m);
   }
   return n;
 }
