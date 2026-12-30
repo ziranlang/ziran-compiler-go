@@ -85,7 +85,7 @@ func (f *fn) stmt(s ast.Stmt) {
 	case *ast.BranchStmt:
 		f.branch(s)
 	case *ast.DeferStmt:
-		once := f.over == nil && !f.again
+		once := f.over == nil && !f.again && !f.g.faults
 		for _, at := range f.scopes {
 			once = once && !at.loop
 		}

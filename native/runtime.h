@@ -2267,6 +2267,9 @@ typedef struct GoRoutine {
 #endif
   const void *key; /* What a parked goroutine waits for. */
   bool done;
+#ifdef GO_HAS_FAULTS
+  bool panic_on_fault;
+#endif
 #ifdef GO_HAS_EXIT
   jmp_buf *exit;
   bool exited;
@@ -2433,7 +2436,20 @@ static _Noreturn void gort_runtime_Goexit(void) {
 }
 #endif
 
+#ifdef GO_HAS_FAULTS
+static _Noreturn void go_fault_panic(void);
+#endif
+
 static void go_body(GoRoutine *g) {
+#ifdef GO_HAS_FAULTS
+  /* A fault without any deferred calls is still an unrecovered Go panic. */
+  GoFrame root;
+  jmp_buf fault;
+  go_enter(&root, &fault);
+  if (_setjmp(fault) != 0) {
+    go_fault_panic();
+  }
+#endif
 #ifdef GO_HAS_EXIT
   jmp_buf end;
   g->exit = &end;
@@ -2445,6 +2461,9 @@ static void go_body(GoRoutine *g) {
   }
 #endif
   go_call_plain(g->start->code, g->start);
+#ifdef GO_HAS_FAULTS
+  go_frame = NULL;
+#endif
 #ifdef GO_HAS_EXIT
   g->exit = 0;
 #endif
@@ -2730,9 +2749,49 @@ static void go_catch_signal(int n) {
   }
 }
 
+#ifdef GO_HAS_FAULTS
+/* Fault handling follows the running goroutine. Only jump out of the signal
+ * handler. Constructing the panic and invoking Go code must wait until the
+ * ordinary stack and the Go trace chain have been restored. */
+static struct sigaction go_prior_segv, go_prior_bus;
+static volatile sig_atomic_t go_trapping;
+
+static void go_fault_signal(int n) {
+  if (go_trapping && go_frame && go_frame->jump) {
+    _longjmp(*go_frame->jump, 2);
+  }
+  signal(n, SIG_DFL);
+  raise(n);
+}
+
+static _Noreturn void go_fault_panic(void) {
+#ifdef GO_SITE_COUNT
+  go_top = go_frame->trace;
+#endif
+  go_called = NULL;
+  go_panic_text("runtime error: invalid memory address or nil pointer dereference");
+}
+#endif
+
 #ifndef GO_ON_ZX
 static void go_host_signal(int n, siginfo_t *info, void *context) {
   (void)context;
+#ifdef GO_HAS_FAULTS
+  if (go_trapping && (n == SIGSEGV || n == SIGBUS)) {
+    if (info->si_code > 0) {
+      go_fault_signal(n);
+      return;
+    }
+    if (!go_signal_enabled[n]) {
+      const struct sigaction *prior = n == SIGBUS ? &go_prior_bus : &go_prior_segv;
+      if (prior->sa_handler != SIG_IGN) {
+        sigaction(n, prior, NULL);
+        raise(n);
+      }
+      return;
+    }
+  }
+#endif
   /* A synchronous hardware fault cannot resume at the same instruction.
    * Only asynchronous deliveries belong in the notification queue. */
   if (info->si_code > 0 &&
@@ -2744,6 +2803,59 @@ static void go_host_signal(int n, siginfo_t *info, void *context) {
   go_catch_signal(n);
 }
 #endif
+
+#ifdef GO_HAS_FAULTS
+static void go_trap_faults(bool enabled) {
+  if (enabled == go_trapping) {
+    return;
+  }
+  if (enabled) {
+    struct sigaction action = {0};
+    sigemptyset(&action.sa_mask);
+    action.sa_flags = SA_NODEFER;
+#ifdef GO_ON_ZX
+    action.sa_handler = go_fault_signal;
+#else
+    action.sa_flags |= SA_SIGINFO;
+    action.sa_sigaction = go_host_signal;
+#endif
+    if (sigaction(SIGSEGV, &action, &go_prior_segv) ||
+        sigaction(SIGBUS, &action, &go_prior_bus)) {
+      go_fatal("cannot install memory fault handlers");
+    }
+  } else if (sigaction(SIGSEGV, &go_prior_segv, NULL) ||
+             sigaction(SIGBUS, &go_prior_bus, NULL)) {
+    go_fatal("cannot restore memory fault handlers");
+  }
+  go_trapping = enabled;
+}
+
+static bool gort_runtime_debug_SetPanicOnFault(bool enabled) {
+  bool before = go_current->panic_on_fault;
+  go_current->panic_on_fault = enabled;
+  go_trap_faults(enabled);
+  return before;
+}
+#endif
+
+/* os/signal changes the underlying disposition even while a goroutine has
+ * the synchronous fault handler installed. Preserve it across a yield. */
+static int go_signal_action(int n, const struct sigaction *action,
+                            struct sigaction *old) {
+#ifdef GO_HAS_FAULTS
+  if (go_trapping && (n == SIGSEGV || n == SIGBUS)) {
+    struct sigaction *prior = n == SIGBUS ? &go_prior_bus : &go_prior_segv;
+    if (old) {
+      *old = *prior;
+    }
+    if (action) {
+      *prior = *action;
+    }
+    return 0;
+  }
+#endif
+  return sigaction(n, action, old);
+}
 
 static void go_set_signal(uint32_t n, bool enable) {
   if (!n || n > 64 || n == SIGKILL || n == SIGSTOP) {
@@ -2762,8 +2874,8 @@ static void go_set_signal(uint32_t n, bool enable) {
   } else {
     action.sa_handler = SIG_IGN;
   }
-  if (sigaction((int)n, &action, go_signal_saved[n] ? NULL : &go_saved_action[n]) ==
-      0) {
+  if (go_signal_action((int)n, &action,
+                       go_signal_saved[n] ? NULL : &go_saved_action[n]) == 0) {
     go_signal_saved[n] = true;
     go_signal_count += (int)enable - (int)go_signal_enabled[n];
     go_signal_enabled[n] = enable;
@@ -2777,7 +2889,8 @@ static void go_set_signal(uint32_t n, bool enable) {
 #define gort_os_signal_signal_ignore(n) go_set_signal(n, false)
 
 static void gort_os_signal_signal_disable(uint32_t n) {
-  if (n <= 64 && go_signal_saved[n] && !sigaction((int)n, &go_saved_action[n], NULL)) {
+  if (n <= 64 && go_signal_saved[n] &&
+      !go_signal_action((int)n, &go_saved_action[n], NULL)) {
     go_signal_count -= go_signal_enabled[n];
     go_signal_enabled[n] = go_signal_saved[n] = false;
   }
@@ -2785,7 +2898,7 @@ static void gort_os_signal_signal_disable(uint32_t n) {
 
 static bool gort_os_signal_signal_ignored(uint32_t n) {
   struct sigaction action;
-  return n && n <= 64 && !sigaction((int)n, NULL, &action) &&
+  return n && n <= 64 && !go_signal_action((int)n, NULL, &action) &&
          action.sa_handler == SIG_IGN;
 }
 
@@ -2850,7 +2963,13 @@ static void go_schedule(GoFunc *start) {
       GO_EVENT(GO_EV_START, g->id, ++g->event_seq);
     }
 #endif
+#ifdef GO_HAS_FAULTS
+    go_trap_faults(g->panic_on_fault);
+#endif
     go_resume(g);
+#ifdef GO_HAS_FAULTS
+    go_trap_faults(false);
+#endif
 #ifdef GO_HAS_EVENTS
     if (go_events.active) {
       if (g->done) {

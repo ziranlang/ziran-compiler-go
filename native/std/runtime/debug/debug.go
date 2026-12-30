@@ -30,3 +30,7 @@ func Stack() []byte {
 	}
 }
 func PrintStack() { print(string(Stack())) }
+
+// SetPanicOnFault controls whether unexpected memory faults cause a panic
+// in this goroutine. It returns the previous setting.
+func SetPanicOnFault(enabled bool) bool

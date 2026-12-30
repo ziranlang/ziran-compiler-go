@@ -24,6 +24,7 @@ type instance struct {
 
 type gen struct {
 	callbacks       bool
+	faults          bool
 	moves           map[string]*types.Signature
 	bodies          []functionBody
 	sources         *sourceMap
@@ -108,11 +109,11 @@ type scope struct {
 }
 
 func compile(p *program, main *pkg, header string) []byte {
-	return generate(p, main, header, nil, false)
+	return generate(p, main, header, nil, false, false)
 }
 
-func generate(p *program, main *pkg, header string, sources *sourceMap, callbacks bool) []byte {
-	g := &gen{callbacks: callbacks, p: p, localDefs: map[*types.Func][]localDef{}, sources: sources, records: map[string][]*ctype{}, descriptors: map[string][]*ctype{},
+func generate(p *program, main *pkg, header string, sources *sourceMap, callbacks, faults bool) []byte {
+	g := &gen{faults: faults, callbacks: callbacks, p: p, localDefs: map[*types.Func][]localDef{}, sources: sources, records: map[string][]*ctype{}, descriptors: map[string][]*ctype{},
 		wrappers: map[wrapperKey]string{}, shapes: map[string]*shape{}, called: map[string]bool{}, declared: map[*types.Func]*ast.FuncDecl{},
 		home: map[*types.Package]*pkg{}, linked: map[string]*types.Func{}, instances: map[*types.Func][]*instance{},
 		globals: map[*types.Var]string{}, values: map[string]string{},
@@ -252,11 +253,15 @@ func generate(p *program, main *pkg, header string, sources *sourceMap, callback
 	trace := events || used("tracePCs") || used("traceInfo") || used("traceStack") || used("readProfile") ||
 		used("traceGoroutines") || reached("runtime/pprof", "traceGoroutines") || reached("runtime/pprof", "pcLimit") ||
 		reached("runtime/pprof", "runtime_setProfLabel") || reached("runtime/pprof", "runtime_getProfLabel")
-	if sources == nil && trace || !callbacks && used("watch") {
+	needsFaults := reached("runtime/debug", "SetPanicOnFault")
+	if sources == nil && trace || !callbacks && used("watch") || !faults && needsFaults {
 		if trace {
 			sources = newSourceMap()
 		}
-		return generate(p, main, header, sources, used("watch"))
+		return generate(p, main, header, sources, used("watch"), needsFaults)
+	}
+	if faults {
+		header = "#define GO_HAS_FAULTS 1\n" + header
 	}
 	if sources != nil {
 		header = fmt.Sprintf("#define GO_SITE_COUNT %d\n", len(sources.sites)) + header
@@ -650,14 +655,25 @@ func (f *fn) body(kind *ast.FuncType, body *ast.BlockStmt) {
 			f.results = append(f.results, "(*"+box+")")
 		}
 	}
-	f.line("GoFrame frame;")
-	f.frame = "&frame"
-	if f.catches {
+	// A fault may interrupt a callee without its own defer. Resume at the
+	// nearest defer frame and run the panic on the normal goroutine stack.
+	// Modified automatic objects are indeterminate after a signal jump.
+	if f.g.faults {
+		f.line("GoFrame *frame = go_new(sizeof(GoFrame));")
+		f.frame = "frame"
+	} else {
+		f.line("GoFrame frame;")
+		f.frame = "&frame"
+	}
+	if f.catches || f.g.faults {
 		f.line("jmp_buf jump;")
 	}
 	start := len(f.out)
 	inside := f.apart(func() {
-		if f.catches {
+		if f.g.faults {
+			f.line("go_enter(frame, &jump);")
+			f.line("switch (_setjmp(jump)) { case 2: go_fault_panic(); case 0:;")
+		} else if f.catches {
 			f.line("go_enter(&frame, &jump);")
 			f.line("if (_setjmp(jump) == 0) {")
 		} else {
@@ -671,7 +687,7 @@ func (f *fn) body(kind *ast.FuncType, body *ast.BlockStmt) {
 	})
 	f.out = append(append(f.out[:start], f.hoisted...), inside...)
 	f.line("done:;")
-	f.line("go_run_deferred(&frame);")
+	f.line("go_run_deferred(%s);", f.frame)
 	f.returnResults(f.results, results)
 }
 
