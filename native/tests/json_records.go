@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 type Entry struct {
@@ -30,6 +31,7 @@ func main() {
 	checkDynamic()
 	checkDecode()
 	checkQuoted()
+	checkEscapes()
 	var rows []Entry
 	for _, batch := range [][]Entry{nil, {}, {{Key: "<>&\u2028\u2029\n\x00\xff", N: -1 << 63, Count: 1<<64 - 1, Active: true, Words: []string{"", "a\"b", "😀", "\\"}, Codes: []int{-1, 2}, Flags: []bool{true, false}}, {Words: []string{}, Hidden: 3, private: "ignored"}, {Key: "abc"}}} {
 		b, err := json.Marshal(batch)
@@ -171,4 +173,41 @@ func checkASCII() {
 		panic("ASCII escaping")
 	}
 	fmt.Println(len(encoded))
+}
+
+// Check every ASCII escape, growth after an early escape, and malformed
+// sequences after a valid escape. Source bytes must stay unchanged, and
+// the decoded strings must survive reuse of that input buffer.
+func checkEscapes() {
+	type record struct{ S string }
+	var encoded, plain strings.Builder
+	for i := range 128 {
+		fmt.Fprintf(&encoded, `\u%04x\u%04X`, i, i)
+		plain.WriteByte(byte(i))
+		plain.WriteByte(byte(i))
+	}
+	for _, test := range [][2]string{
+		{encoded.String(), plain.String()},
+		{`\n` + strings.Repeat("水", 128) + `\t\u003E`, "\n" + strings.Repeat("水", 128) + "\t>"},
+		{strings.Repeat("A", 1025) + `\u0000\/`, strings.Repeat("A", 1025) + "\x00/"},
+		{`\n\u0080\u00ff\ud83c\udf0a`, "\n\u0080\u00ff🌊"},
+		{"\\r\xff\\n", "\r\ufffd\n"},
+	} {
+		raw := `[{"S":"` + test[0] + `"}]`
+		b := []byte(raw)
+		var rows []record
+		if err := json.Unmarshal(b, &rows); err != nil || string(b) != raw {
+			panic("escaped input")
+		}
+		clear(b)
+		if len(rows) != 1 || rows[0].S != test[1] {
+			panic("decoded escape")
+		}
+		fmt.Println(len(rows[0].S))
+	}
+	for _, broken := range []string{`\u00`, `\u00g0`, `\u000G`, `\v`, `\'`, "\x00", "\n", `\`} {
+		var rows []record
+		err := json.Unmarshal([]byte(`[{"S":"ok\n`+broken+`"}]`), &rows)
+		fmt.Println(err, rows == nil)
+	}
 }

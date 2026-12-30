@@ -27,8 +27,9 @@ go build -o gonative .
   length can reuse the quoted bytes. Go's `jsonwire` quotes non-ASCII strings.
   For a nil slice of records, `json.h` checks compact JSON with the exact
   field order before allocating the result.
-  It validates plain UTF-8 directly and uses `jsonwire` to parse escapes and
-  replace invalid UTF-8.
+  It validates UTF-8 and decodes short escapes and ASCII `\u` sequences
+  while scanning. Go's `jsonwire` handles other Unicode escapes, surrogate
+  pairs and replacement of invalid UTF-8.
   A destination passed through `any` can reuse a generated decoder when its
   Go type matches exactly. Go's decoder handles other layouts, reused slices
   and error reporting.

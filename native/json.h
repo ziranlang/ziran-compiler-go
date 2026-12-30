@@ -93,8 +93,49 @@ static inline bool go_json_literal(GoJSON *s, const char *p, int64_t n) {
   return true;
 }
 
-/* Leave the cursor at the opening quote if jsonwire needs to process an
- * escape sequence or replace invalid UTF-8. */
+/* Decode single-byte escapes, including the HTML and control characters
+ * written as \u00xx by encoding/json. Go's jsonwire still handles other
+ * Unicode escapes, surrogate pairs, and malformed UTF-8. */
+static inline int go_json_hex(uint8_t c) {
+  if (c >= '0' && c <= '9') {
+    return c - '0';
+  }
+  c |= 32;
+  return c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+}
+
+static int go_json_escape(const uint8_t *p, int64_t n) {
+  if (n < 2) {
+    return -1;
+  }
+  switch (p[1]) {
+  case '"':
+  case '\\':
+  case '/':
+    return p[1];
+  case 'b':
+    return '\b';
+  case 'f':
+    return '\f';
+  case 'n':
+    return '\n';
+  case 'r':
+    return '\r';
+  case 't':
+    return '\t';
+  case 'u': {
+    if (n < 6 || p[2] != '0' || p[3] != '0') {
+      return -1;
+    }
+    int hi = go_json_hex(p[4]), lo = go_json_hex(p[5]);
+    return hi >= 0 && hi < 8 && lo >= 0 ? hi * 16 + lo : -1;
+  }
+  default:
+    return -1;
+  }
+}
+
+/* Leave the original cursor intact until the whole string is valid. */
 static bool go_json_string(GoJSON *cursor, GoString *dst) {
   GoJSON s = *cursor;
   if (!go_json_byte(&s, '"')) {
@@ -114,18 +155,45 @@ static bool go_json_string(GoJSON *cursor, GoString *dst) {
     }
     i += 8;
   }
+  GoBytes text = {0};
+  int64_t start = 0;
   for (; i < s.n; i++) {
     uint8_t c = s.p[i];
     if (c == '"') {
       if (dst) {
-        *dst = go_text_of_bytes((GoBytes){s.p, i, i});
+        if (start) {
+          go_json_append(&text, (const char *)s.p + start, i - start);
+          *dst = (GoString){text.p, text.n};
+        } else {
+          *dst = go_text_of_bytes((GoBytes){s.p, i, i});
+        }
       }
       s.p += i + 1;
       s.n -= i + 1;
       *cursor = s;
       return true;
     }
-    if (c < 32 || c == '\\') {
+    if (c == '\\') {
+      int value = go_json_escape(s.p + i, s.n - i);
+      if (value < 0) {
+        return false;
+      }
+      if (dst) {
+        if (!start) {
+          // Keep the prefix and some room for the suffix. Never reserve
+          // more than the remaining input just to decode a short string.
+          text.c = s.n - i < 32 ? s.n : i + 32;
+          text.p = go_new_plain(text.c);
+        }
+        // Copy the raw run and its backslash, then replace the backslash.
+        go_json_append(&text, (const char *)s.p + start, i - start + 1);
+        text.p[text.n - 1] = (uint8_t)value;
+      }
+      i += s.p[i + 1] == 'u' ? 5 : 1;
+      start = i + 1;
+      continue;
+    }
+    if (c < 32) {
       return false;
     }
     if (c >= 128) {
