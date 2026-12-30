@@ -639,9 +639,30 @@ func (f *fn) index(e *ast.IndexExpr) string {
 		f.line("GO_CHECK(%s);", base)
 	}
 	if !(f.info.Types[e.Index].Value != nil && count[0] >= '0' && count[0] <= '9') {
-		f.line("GO_BOUND(%s, %s);", i, count)
+		f.bound(e.Index, i, count)
 	}
 	return items + "[" + i + "]"
+}
+
+func (f *fn) bound(index ast.Expr, i, n string) {
+	f.line("GO_BOUND(%s, %s, %t);", i, n, basicInfo(f.t(index))&types.IsUnsigned != 0)
+}
+
+// Preserve the signedness of each bound until we know which one failed.
+func (f *fn) sliceFlags(e *ast.SliceExpr, byLength bool) int {
+	flags := 0
+	for i, b := range []ast.Expr{e.Low, e.High, e.Max} {
+		if b != nil && basicInfo(f.t(b))&types.IsUnsigned != 0 {
+			flags |= 1 << i
+		}
+	}
+	if e.Slice3 {
+		flags |= 8
+	}
+	if byLength {
+		flags |= 16
+	}
+	return flags
 }
 
 func (f *fn) hold2(at int, value *string, t types.Type) {
@@ -674,7 +695,7 @@ func (f *fn) slice(e *ast.SliceExpr) string {
 	bound(e.Max, &limit)
 	f.traceAt(e.Lbrack)
 	if isString(t) {
-		return f.tmp(t, fmt.Sprintf("go_slice_text(%s, %s, %s)", base, low, orLength(e.High, high, base+".n")))
+		return f.tmp(t, fmt.Sprintf("go_slice_text(%s, %s, %s, %d)", base, low, orLength(e.High, high, base+".n"), f.sliceFlags(e, true)))
 	}
 	result := f.t(e)
 	c := f.g.c(result)
@@ -684,7 +705,7 @@ func (f *fn) slice(e *ast.SliceExpr) string {
 		size, items = length, base+"->v"
 	}
 	high, limit = orLength(e.High, high, length), orLength(e.Max, limit, size)
-	f.line("GO_SLICE(%s, %s, %s, %s);", low, high, limit, size)
+	f.line("GO_SLICE(%s, %s, %s, %s, %d);", low, high, limit, size, f.sliceFlags(e, isArray))
 	return f.tmp(result, fmt.Sprintf("(%s){%s + (%s == %s ? 0 : %s), %s - %s, %s - %s}", c, items, limit, low, low, high, low, limit, low))
 }
 

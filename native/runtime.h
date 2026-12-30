@@ -122,15 +122,15 @@ enum {
     if (!(p))                                                                          \
       go_nil();                                                                        \
   } while (0)
-#define GO_BOUND(i, n)                                                                 \
+#define GO_BOUND(i, n, is_unsigned)                                                    \
   do {                                                                                 \
     if ((uint64_t)(i) >= (uint64_t)(n))                                                \
-      go_index((int64_t)(i), (n));                                                     \
+      go_index((int64_t)(i), (n), (is_unsigned));                                      \
   } while (0)
-#define GO_SLICE(low, high, limit, size)                                               \
+#define GO_SLICE(low, high, limit, size, flags)                                        \
   do {                                                                                 \
     if ((low) < 0 || (high) < (low) || (limit) < (high) || (limit) > (size))           \
-      go_slice_failed((low), (high), (size));                                          \
+      go_slice_failed((low), (high), (limit), (size), (flags));                        \
   } while (0)
 #define GO_MAKE(n, limit, size)                                                        \
   do {                                                                                 \
@@ -423,26 +423,51 @@ static _Noreturn void go_make_failed(int64_t n, int64_t limit, int64_t size) {
                     : "runtime error: makeslice: cap out of range");
 }
 
-static _Noreturn void go_index(int64_t i, int64_t n) {
-  char *text = go_new_plain(96);
-  if (i < 0) {
-    snprintf(text, 96, "runtime error: index out of range [%lld]", (long long)i);
+static _Noreturn void go_index(int64_t i, int64_t n, bool is_unsigned) {
+  char *text = go_new_plain(104);
+  if (i < 0 && !is_unsigned) {
+    snprintf(text, 104, "runtime error: index out of range [%lld]", (long long)i);
   } else {
-    snprintf(text, 96, "runtime error: index out of range [%lld] with length %lld",
-             (long long)i, (long long)n);
+    snprintf(text, 104, "runtime error: index out of range [%llu] with length %lld",
+             (unsigned long long)i, (long long)n);
   }
   go_panic_text(text);
 }
 
-static _Noreturn void go_slice_failed(int64_t low, int64_t high, int64_t size) {
-  char *text = go_new_plain(96);
-  if (high < 0 || high > size) {
-    snprintf(text, 96,
-             "runtime error: slice bounds out of range [:%lld] with capacity %lld",
-             (long long)high, (long long)size);
+/* Check outer bounds first. The low three flag bits describe unsigned
+ * operands. Bits 3 and 4 indicate a full slice and a length bound. */
+static _Noreturn void go_slice_failed(int64_t low, int64_t high, int64_t limit,
+                                      int64_t size, int flags) {
+  bool full = flags & 8;
+  int which = full && (uint64_t)limit > (uint64_t)size ? 2
+              : (uint64_t)high > (uint64_t)limit       ? 1
+                                                       : 0;
+  int64_t x = which == 2 ? limit : which == 1 ? high : low;
+  bool neg = x < 0 && !(flags & (1 << which));
+  char *text = go_new_plain(104);
+  char value[24];
+  if (neg) {
+    snprintf(value, sizeof value, "%lld", (long long)x);
   } else {
-    snprintf(text, 96, "runtime error: slice bounds out of range [%lld:%lld]",
-             (long long)low, (long long)high);
+    snprintf(value, sizeof value, "%llu", (unsigned long long)x);
+  }
+  if (which == (full ? 2 : 1)) {
+    const char *colons = full ? "::" : ":";
+    if (neg) {
+      snprintf(text, 104, "runtime error: slice bounds out of range [%s%s]", colons,
+               value);
+    } else {
+      snprintf(text, 104,
+               "runtime error: slice bounds out of range [%s%s] with %s %lld", colons,
+               value, (flags & 16) ? "length" : "capacity", (long long)size);
+    }
+  } else {
+    char other[24] = {0};
+    if (!neg) {
+      snprintf(other, sizeof other, "%lld", (long long)(which == 1 ? limit : high));
+    }
+    snprintf(text, 104, "runtime error: slice bounds out of range [%s%s:%s%s]",
+             which == 1 ? ":" : "", value, other, full && which == 0 ? ":" : "");
   }
   go_panic_text(text);
 }
@@ -510,9 +535,9 @@ static GoString go_concat(GoString a, GoString b) {
   return (GoString){p, a.n + b.n};
 }
 
-static GoString go_slice_text(GoString s, int64_t low, int64_t high) {
+static GoString go_slice_text(GoString s, int64_t low, int64_t high, int flags) {
   if (low < 0 || high < low || high > s.n) {
-    go_slice_failed(low, high, s.n);
+    go_slice_failed(low, high, s.n, s.n, flags);
   }
   return (GoString){s.p + (low == high ? 0 : low), high - low};
 }

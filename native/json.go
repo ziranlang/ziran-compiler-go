@@ -208,7 +208,7 @@ func (g *gen) jsonDecoder(name, original, bytes, list, elem string, fields []jso
   int64_t count = 0;
   if (!go_json_byte(&s, ']')) {
   do {
-  if (out) GO_BOUND(count, limit);`)
+  if (out) GO_BOUND(count, limit, false);`)
 	for i, field := range fields {
 		start := ","
 		if i == 0 {

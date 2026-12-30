@@ -10,8 +10,6 @@ fixedbugs/issue22605.go
 fixedbugs/issue24491b.go
 fixedbugs/issue27518b.go
 fixedbugs/issue29190.go
-fixedbugs/issue30116.go
-fixedbugs/issue30116u.go
 fixedbugs/issue30606b.go
 fixedbugs/issue30606.go
 fixedbugs/issue32477.go

@@ -106,6 +106,9 @@ def main():
     COLLECT = options.collect
     with tempfile.TemporaryDirectory() as folder, concurrent.futures.ThreadPoolExecutor(options.jobs) as pool:
         folder = pathlib.Path(folder)
+        # Compare against the expectations from the same checkout as the compiler.
+        if options.go:
+            known = set((HERE / 'failing.txt').read_text().split())
         tool = folder / 'gonative'
         subprocess.run(['go', 'build', '-o', tool, '.'], cwd=ROOT, check=True)
         if not options.go:
@@ -121,7 +124,6 @@ def main():
                    if '\n// run\n' in '\n' + s.read_text(errors='replace')][part::parts]
         env = language_environment(tests, folder)
         results = dict(pool.map(lambda s: language(tool, s, folder, tests, env), sources))
-        known = set((HERE / 'failing.txt').read_text().split())
         lost = [name for name, passed in results.items() if not passed and name not in known]
         gained = [name for name, passed in results.items() if passed and name in known]
         print(f'{sum(results.values())} of {len(results)} Go language tests pass')

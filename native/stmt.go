@@ -462,7 +462,8 @@ func (f *fn) lazy(e ast.Expr) func() string {
 		}
 		i := f.tmp(types.Default(f.t(x.Index)), f.expr(x.Index))
 		return func() string {
-			f.line("GO_BOUND(%s, %s);", i, count)
+			f.traceAt(x.Lbrack)
+			f.bound(x.Index, i, count)
 			return base() + "[" + i + "]"
 		}
 	}
