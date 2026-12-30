@@ -26,7 +26,7 @@ func main() {
 	if err != nil {
 		panic(err)
 	}
-	defer syscall.Munmap(b)
+	defer func() { println("unmap after recovery", syscall.Munmap(b) == nil) }()
 	if debug.SetPanicOnFault(true) {
 		panic("initial")
 	}
