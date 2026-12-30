@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bytes"
+	"crypto"
 	"crypto/ed25519"
 	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/hex"
 	"fmt"
 )
@@ -16,6 +19,8 @@ func main() {
 	}
 	key := ed25519.NewKeyFromSeed(seed)
 	pub := key.Public().(ed25519.PublicKey)
+	checkKeys(seed, key, pub)
+	checkOptions(key, pub)
 	sig := ed25519.Sign(key, nil)
 	if hex.EncodeToString(sig) != "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b" {
 		panic("vector")
@@ -58,4 +63,58 @@ func main() {
 		}
 	}
 	fmt.Println(hex.EncodeToString(digest.Sum(nil)))
+}
+
+func checkKeys(seed []byte, key ed25519.PrivateKey, pub ed25519.PublicKey) {
+	p, k, err := ed25519.GenerateKey(bytes.NewReader(seed))
+	if err != nil || !k.Equal(key) || !p.Equal(pub) || k.Equal(p) || p.Equal(k) {
+		panic("key derivation or equality")
+	}
+	if _, _, err := ed25519.GenerateKey(bytes.NewReader(seed[:len(seed)-1])); err == nil {
+		panic("short key input")
+	}
+	// Neither exported byte slice may alias the private key.
+	exported := k.Seed()
+	if !bytes.Equal(exported, seed) {
+		panic("seed")
+	}
+	exported[0] ^= 1
+	k.Public().(ed25519.PublicKey)[0] ^= 1
+	if !k.Equal(key) || !k.Public().(ed25519.PublicKey).Equal(pub) {
+		panic("shared private key storage")
+	}
+	generated, private, err := ed25519.GenerateKey(nil)
+	if err != nil || !generated.Equal(private.Public()) || !private.Equal(ed25519.NewKeyFromSeed(private.Seed())) {
+		panic("generated key round trip")
+	}
+}
+
+func checkOptions(key ed25519.PrivateKey, pub ed25519.PublicKey) {
+	message := []byte{0, 1, 0xff, 0, 2}
+	digest := sha512.Sum512(message)
+	for _, opts := range []*ed25519.Options{{}, {Context: "test"}, {Hash: crypto.SHA512}, {Hash: crypto.SHA512, Context: "test"}} {
+		data := message
+		if opts.HashFunc() == crypto.SHA512 {
+			data = digest[:]
+		}
+		sig, err := key.Sign(nil, data, opts)
+		if err != nil || ed25519.VerifyWithOptions(pub, data, sig, opts) != nil {
+			panic("signature with options")
+		}
+		// Compare deterministic signatures byte-for-byte with stock Go.
+		fmt.Println(hex.EncodeToString(sig))
+		other := *opts
+		other.Context += "!"
+		if ed25519.VerifyWithOptions(pub, data, sig, &other) == nil {
+			panic("context mismatch")
+		}
+	}
+	for _, bad := range []*ed25519.Options{{Hash: crypto.SHA256}, {Hash: crypto.SHA512}, {Context: string(make([]byte, 256))}} {
+		if _, err := key.Sign(nil, message, bad); err == nil {
+			panic("invalid signing options")
+		}
+		if ed25519.VerifyWithOptions(pub, message, ed25519.Sign(key, message), bad) == nil {
+			panic("invalid verification options")
+		}
+	}
 }
