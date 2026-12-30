@@ -464,7 +464,7 @@ func (f *fn) lazy(e ast.Expr) func() string {
 		return func() string {
 			f.traceAt(x.Lbrack)
 			f.bound(x.Index, i, count)
-			return base() + "[" + i + "]"
+			return elementAt(base(), i, f.t(x))
 		}
 	}
 	return func() string { return f.place(e) }
@@ -769,7 +769,7 @@ func (f *fn) ranges(s *ast.RangeStmt, label string) {
 	i := f.next("i")
 	array := func(items string, elem types.Type, count string) {
 		f.line("for (int64_t %s = 0; %s < %s; %s++) {", i, i, count, i)
-		f.rangeAssign(s, i, integer, fmt.Sprintf("%s[%s]", items, i), elem)
+		f.rangeAssign(s, i, integer, elementAt(items, i, elem), elem)
 	}
 	switch u := under(t).(type) {
 	case *types.Basic:

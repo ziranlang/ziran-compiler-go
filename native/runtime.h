@@ -132,11 +132,6 @@ enum {
     if ((low) < 0 || (high) < (low) || (limit) < (high) || (limit) > (size))           \
       go_slice_failed((low), (high), (limit), (size), (flags));                        \
   } while (0)
-#define GO_MAKE(n, limit, size)                                                        \
-  do {                                                                                 \
-    if ((n) < 0 || (limit) < (n) || (limit) > 2147483647 / (int64_t)(size))            \
-      go_make_failed((n), (limit), (size));                                            \
-  } while (0)
 #define GO_METHOD(v, cache, name)                                                      \
   ((v).t && (cache).t == (v).t ? (cache).code : go_method(&(cache), (v).t, (name)))
 
@@ -205,14 +200,16 @@ static int go_heap_percent = 100;
 enum { GO_PAGE = 32768 };
 #endif
 
+static uint64_t go_zerobase;
+
 /* SIZE cleared bytes that may come to hold pointers. */
 static inline void *go_new(int64_t size) {
-  return go_take(size, false);
+  return size ? go_take(size, false) : &go_zerobase;
 }
 
 /* SIZE cleared bytes that never do. */
 static inline void *go_new_plain(int64_t size) {
-  return go_take(size, true);
+  return size ? go_take(size, true) : &go_zerobase;
 }
 
 static inline void go_move(void *to, const void *from, int64_t n) {
@@ -417,10 +414,13 @@ static _Noreturn void go_nil(void) {
   go_panic_text("runtime error: invalid memory address or nil pointer dereference");
 }
 
-static _Noreturn void go_make_failed(int64_t n, int64_t limit, int64_t size) {
-  go_panic_text(n < 0 || n > 2147483647 / size
-                    ? "runtime error: makeslice: len out of range"
-                    : "runtime error: makeslice: cap out of range");
+static inline void GO_MAKE(int64_t n, int64_t limit, int64_t size) {
+  if (n < 0 || (size && n > 2147483647 / size)) {
+    go_panic_text("runtime error: makeslice: len out of range");
+  }
+  if (limit < n || (size && limit > 2147483647 / size)) {
+    go_panic_text("runtime error: makeslice: cap out of range");
+  }
 }
 
 static _Noreturn void go_index(int64_t i, int64_t n, bool is_unsigned) {
@@ -636,8 +636,14 @@ static GoRunes go_runes_of_text(GoString s) {
 /* S with room for MORE elements. A slice whose address never leaves a function can stay
    in registers there, so this returns the new one. */
 static GoSlice go_grown(GoSlice s, int64_t more, int64_t size, bool plain) {
+  if (more < 0 || more > INT64_MAX - s.n || (size && s.n + more > 2147483647 / size)) {
+    go_panic_text("runtime error: growslice: len out of range");
+  }
+  if (!size) {
+    return (GoSlice){&go_zerobase, s.n, s.n + more};
+  }
   int64_t need = s.n + more, c = s.c < 256 ? s.c * 2 : s.c + (s.c + 768) / 4;
-  if (c < need) {
+  if (c < need || c > 2147483647 / size) {
     c = need;
   }
   if (c * size < 8) {

@@ -1,6 +1,5 @@
 deferfin.go
 finprofiled.go
-fixedbugs/bug352.go
 fixedbugs/bug514.go
 fixedbugs/issue15002.go
 fixedbugs/issue15277.go
@@ -9,7 +8,6 @@ fixedbugs/issue16037_run.go
 fixedbugs/issue22605.go
 fixedbugs/issue24491b.go
 fixedbugs/issue27518b.go
-fixedbugs/issue29190.go
 fixedbugs/issue30606b.go
 fixedbugs/issue30606.go
 fixedbugs/issue32477.go
@@ -26,7 +24,6 @@ fixedbugs/issue54343.go
 fixedbugs/issue5493.go
 fixedbugs/issue56990.go
 fixedbugs/issue57823.go
-fixedbugs/issue60601.go
 fixedbugs/issue73748a.go
 fixedbugs/issue73748b.go
 fixedbugs/issue79874.go
@@ -44,4 +41,3 @@ stackobj.go
 tinyfin.go
 typeparam/chans.go
 typeparam/nested.go
-zerosize.go

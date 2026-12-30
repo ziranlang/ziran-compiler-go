@@ -70,6 +70,24 @@ func pointee(t types.Type) types.Type {
 	return nil
 }
 
+func zeroSize(t types.Type) bool {
+	if t == nil {
+		return false
+	}
+	switch u := under(t).(type) {
+	case *types.Array:
+		return u.Len() == 0 || zeroSize(u.Elem())
+	case *types.Struct:
+		for i := range u.NumFields() {
+			if !zeroSize(u.Field(i).Type()) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
 // record finds or adds the C record of T, which is a struct, array, slice or tuple.
 func (g *gen) record(t types.Type) *ctype {
 	t = types.Unalias(t)
@@ -101,12 +119,21 @@ func (g *gen) record(t types.Type) *ctype {
 			fmt.Fprintf(&body, "  %s %s;\n", g.c(field.Type()), fieldName(u, i))
 			r.need(g, field.Type())
 		}
-		if u.NumFields() == 0 {
-			body.WriteString("  char none;\n")
+		// The last field's address must stay inside a nonempty object.
+		if !zeroSize(t) && zeroSize(u.Field(u.NumFields()-1).Type()) {
+			body.WriteString("  char tail;\n")
 		}
 		r.body = body.String()
 	case *types.Array:
-		r.body = fmt.Sprintf("  %s v[%d];\n", g.c(u.Elem()), max(u.Len(), 1))
+		switch {
+		case u.Len() == 0:
+			// A flexible member keeps the element alignment without reserving a slot.
+			r.body = fmt.Sprintf("  struct {} empty;\n  %s v[];\n", g.c(u.Elem()))
+		case zeroSize(u.Elem()):
+			r.body = fmt.Sprintf("  %s v[1];\n", g.c(u.Elem()))
+		default:
+			r.body = fmt.Sprintf("  %s v[%d];\n", g.c(u.Elem()), u.Len())
+		}
 		r.need(g, u.Elem())
 	case *types.Slice:
 		r.body = fmt.Sprintf("  %s *p;\n  int64_t n, c;\n", g.c(u.Elem()))
@@ -203,6 +230,9 @@ func scalar(t types.Type) bool {
 func (g *gen) zero(t types.Type) string {
 	if scalar(t) {
 		return "0"
+	}
+	if zeroSize(t) {
+		return "(" + g.c(t) + "){}"
 	}
 	return "(" + g.c(t) + "){0}"
 }

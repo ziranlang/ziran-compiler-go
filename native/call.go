@@ -209,13 +209,17 @@ func (f *fn) packed(t types.Type, values []string, local bool) string {
 	name := f.next("t")
 	elem := under(t).(*types.Slice).Elem()
 	storage := f.g.allocate(elem, fmt.Sprint(len(values)))
-	if local && sizes.Sizeof(elem) <= stackLimit/int64(len(values)) {
+	if local && !zeroSize(elem) && sizes.Sizeof(elem) <= stackLimit/int64(len(values)) {
 		storage = f.next("args")
 		f.line("%s %s[%d];", f.g.c(elem), storage, len(values))
 	}
 	f.line("%s %s = {%s, %d, %d};", f.g.c(t), name, storage, len(values), len(values))
 	for i, v := range values {
-		f.line("%s.p[%d] = %s;", name, i, v)
+		if zeroSize(elem) {
+			f.line("(void)%s;", v)
+		} else {
+			f.line("%s.p[%d] = %s;", name, i, v)
+		}
 	}
 	return name
 }
@@ -649,7 +653,9 @@ func (f *fn) append(e *ast.CallExpr) string {
 		more := f.tmp(from, f.expr(e.Args[1]))
 		f.line("if (%s.n > %s.c - %s.n) {", more, s, s)
 		f.grow(s, more+".n", elem)
-		f.line("go_move(%s.p + %s.n, %s.p, %s.n * (int64_t)sizeof(%s));", s, s, more, more, f.g.c(elem))
+		if !zeroSize(elem) {
+			f.line("go_move(%s.p + %s.n, %s.p, %s.n * (int64_t)sizeof(%s));", s, s, more, more, f.g.c(elem))
+		}
 		f.line("%s.n += %s.n;", s, more)
 		return s
 	}
@@ -669,10 +675,17 @@ func (f *fn) append(e *ast.CallExpr) string {
 	if len(values) > 1 {
 		f.hold(len(f.out), values[1:], func(int) types.Type { return elem })
 	}
+	if zeroSize(elem) {
+		for _, v := range values {
+			f.line("(void)%s;", v)
+		}
+	}
 	f.line("if (%d > %s.c - %s.n) {", len(values), s, s)
 	f.grow(s, fmt.Sprint(len(values)), elem)
-	for i, v := range values {
-		f.line("%s.p[%s.n + %d] = %s;", s, s, i, v)
+	if !zeroSize(elem) {
+		for i, v := range values {
+			f.line("%s.p[%s.n + %d] = %s;", s, s, i, v)
+		}
 	}
 	f.line("%s.n += %d;", s, len(values))
 	return s

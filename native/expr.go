@@ -358,6 +358,12 @@ func (f *fn) composite(e *ast.CompositeLit, t types.Type) string {
 			f.line("%s %s = %s;", f.g.c(t), value, f.g.zero(t))
 			target = value + ".v"
 		}
+		if zeroSize(elem) {
+			for _, item := range entries {
+				f.line("(void)%s;", inner(item.e, elem))
+			}
+			return value
+		}
 		if static := f.table(entries2(len(entries), func(i int) (int64, ast.Expr) { return entries[i].at, entries[i].e }), elem, size); static != "" {
 			f.line("go_copy(%s, %s, %d * (int64_t)sizeof(%s));", target, static, size, f.g.c(elem))
 			return value
@@ -641,6 +647,15 @@ func (f *fn) index(e *ast.IndexExpr) string {
 	if !(f.info.Types[e.Index].Value != nil && count[0] >= '0' && count[0] <= '9') {
 		f.bound(e.Index, i, count)
 	}
+	return elementAt(items, i, f.t(e))
+}
+
+// ZX pointer arithmetic has a minimum stride of one. Check bounds with
+// the Go index before mapping all zero-sized elements to the same address.
+func elementAt(items, i string, elem types.Type) string {
+	if zeroSize(elem) {
+		i = "0"
+	}
 	return items + "[" + i + "]"
 }
 
@@ -706,7 +721,10 @@ func (f *fn) slice(e *ast.SliceExpr) string {
 	}
 	high, limit = orLength(e.High, high, length), orLength(e.Max, limit, size)
 	f.line("GO_SLICE(%s, %s, %s, %s, %d);", low, high, limit, size, f.sliceFlags(e, isArray))
-	return f.tmp(result, fmt.Sprintf("(%s){%s + (%s == %s ? 0 : %s), %s - %s, %s - %s}", c, items, limit, low, low, high, low, limit, low))
+	if !zeroSize(under(result).(*types.Slice).Elem()) {
+		items += fmt.Sprintf(" + (%s == %s ? 0 : %s)", limit, low, low)
+	}
+	return f.tmp(result, fmt.Sprintf("(%s){%s, %s - %s, %s - %s}", c, items, high, low, limit, low))
 }
 
 func orLength(e ast.Expr, value, length string) string {

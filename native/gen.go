@@ -273,7 +273,7 @@ func generate(p *program, main *pkg, header string, sources *sourceMap) []byte {
 func (g *gen) marks(out *strings.Builder) {
 	var lines []string
 	for v, name := range g.globals {
-		if pointerless(v.Type()) {
+		if zeroSize(v.Type()) || pointerless(v.Type()) {
 			continue
 		}
 		line := fmt.Sprintf("  go_mark_range((uint32_t)(uintptr_t)&%s, sizeof %s);\n", name, name)
@@ -813,6 +813,11 @@ func (f *fn) local(object types.Object, value string) {
 
 func (g *gen) global(v *types.Var) string {
 	if name := g.globals[v]; name != "" {
+		return name
+	}
+	if zeroSize(v.Type()) {
+		name := "(*(" + g.c(v.Type()) + " *)&go_zerobase)"
+		g.globals[v] = name
 		return name
 	}
 	g.serial++
