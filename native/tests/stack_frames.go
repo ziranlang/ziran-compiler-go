@@ -44,7 +44,18 @@ func worker(ready, stop, done chan struct{}) {
 	runtime.Goexit()
 }
 
+//go:noinline
+func callLine(arg int) int {
+	_, _, line, _ := runtime.Caller(1)
+	fmt.Println(arg, line)
+	return line
+}
+
 func main() {
+	// A nested argument updates the caller PC before the outer call.
+	callLine(
+		callLine(0),
+	)
 	inspect()
 	ready, stop, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	go worker(ready, stop, done)
