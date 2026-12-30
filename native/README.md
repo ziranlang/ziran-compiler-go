@@ -66,7 +66,11 @@ address queries, reads, writes, options and half-close. The `net` tests exercise
 Unix streams, listener deadlines, `ReadMsgUnix`, `WriteMsgUnix` and numeric
 address resolution. `net.FileConn`, `net.FileListener` and `net.FilePacketConn`
 duplicate Unix socket descriptors. Closing the original file leaves the new
-connection or listener usable. Direct `Syscall6` calls
+connection or listener usable. The HTTP client and server tests use a Unix
+listener with a custom dialer and exercise redirects, forms, connection
+reservations, cancellation and shutdown. ZX has no validated FIPS mode.
+Requests to change enforcement through Go's runtime hooks fail explicitly.
+Direct `Syscall6` calls
 with constant `SYS_RECVMMSG` and `SYS_SENDMMSG` support scatter/gather batches.
 On ZX, single messages can carry `SCM_RIGHTS` for files and pipes. Socket and
 epoll descriptors cannot be passed. Go can encode and parse `Ucred` values,

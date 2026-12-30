@@ -3989,5 +3989,15 @@ static void gort_crypto_internal_fips140_fatal(GoString s) {
 
 #define gort_crypto_rand_fatal gort_crypto_internal_fips140_fatal
 #define gort_crypto_internal_sysrand_fatal gort_crypto_internal_fips140_fatal
+
+/* Go's TLS code references both runtime hooks even in ordinary HTTP
+ * programs. ZX has no validated FIPS mode. Never allow a change to the
+ * enforcement state if either hook is reached. */
+static void go_reject_fips_change(void) {
+  go_panic_text("crypto/fips140: changing enforcement is unsupported on ZX");
+}
+
+#define gort_crypto_fips140_setBypass go_reject_fips_change
+#define gort_crypto_fips140_unsetBypass go_reject_fips_change
 #define gort_crypto_fips140_isBypassed() false
 #define gort_crypto_internal_constanttime_boolToUint8(b) ((uint8_t)(b))
