@@ -14,8 +14,9 @@ type MemProfileRecord struct {
 
 func (r *MemProfileRecord) InUseBytes() int64   { return r.AllocBytes - r.FreeBytes }
 func (r *MemProfileRecord) InUseObjects() int64 { return r.AllocObjects - r.FreeObjects }
-func (r *MemProfileRecord) Stack() []uintptr {
-	stack := r.Stack0[:]
+func (r *MemProfileRecord) Stack() []uintptr    { return trimStack(r.Stack0[:]) }
+
+func trimStack(stack []uintptr) []uintptr {
 	for i, pc := range stack {
 		if pc == 0 {
 			return stack[:i]
@@ -34,5 +35,21 @@ func MemProfile(p []MemProfileRecord, inuseZero bool) (n int, ok bool) {
 		first = &p[0]
 	}
 	n = readProfile(first, len(p), inuseZero)
+	return n, n <= len(p)
+}
+
+// StackRecord contains the portable return PCs of a single goroutine.
+type StackRecord struct{ Stack0 [32]uintptr }
+
+func (r *StackRecord) Stack() []uintptr { return trimStack(r.Stack0[:]) }
+func traceGoroutines(p *StackRecord, room int) int
+
+// GoroutineProfile takes one snapshot of the cooperative scheduler.
+func GoroutineProfile(p []StackRecord) (n int, ok bool) {
+	var first *StackRecord
+	if len(p) > 0 {
+		first = &p[0]
+	}
+	n = traceGoroutines(first, len(p))
 	return n, n <= len(p)
 }

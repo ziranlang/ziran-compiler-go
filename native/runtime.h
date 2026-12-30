@@ -261,6 +261,10 @@ static uint64_t gort_internal_reflectlite_functionPC(void *p) {
 #endif
 }
 
+static uint64_t gort_internal_abi_FuncPCABIInternal(GoAny f) {
+  return gort_internal_reflectlite_functionPC(*(void **)f.data);
+}
+
 typedef struct GoFrame {
 #ifdef GO_SITE_COUNT
   GoTrace *trace;
@@ -2251,6 +2255,7 @@ typedef struct GoRoutine {
   GoFrame *frame, *called;
 #ifdef GO_SITE_COUNT
   GoTrace *trace;
+  void *labels;
   int64_t id;
 #endif
 #if defined(GO_SITE_COUNT) || !defined(GO_ON_ZX)
@@ -2282,6 +2287,56 @@ static GoRoutine *go_youngest;
 #endif
 #ifdef GO_SITE_COUNT
 static int64_t go_next_id;
+
+static uint64_t gort_runtime_pprof_pcLimit(void) {
+  return 2 * (uint64_t)GO_SITE_COUNT;
+}
+
+static void gort_runtime_pprof_runtime_setProfLabel(void *labels) {
+  go_current->labels = labels;
+}
+
+static void *gort_runtime_pprof_runtime_getProfLabel(void) {
+  return go_current->labels;
+}
+
+/* No goroutine can start or stop during this nonallocating traversal. Copy
+ * label pointers alongside the same snapshot, never from a second walk. */
+static int64_t gort_runtime_pprof_traceGoroutines(void *records, void **labels,
+                                                  int64_t room) {
+  int64_t count = go_alive - (go_callback_worker != NULL);
+  if (count > room) {
+    return count;
+  }
+  int64_t i = 0;
+  for (GoRoutine *g = go_youngest; g; g = g->older) {
+    if (g == go_callback_worker) {
+      continue;
+    }
+    uint64_t pcs[32] = {0};
+    int n = 0;
+    GoTrace *trace = g == go_current ? go_top : g->trace;
+    for (; trace && n < 32; trace = trace->outer) {
+      pcs[n++] = trace->pc + 1;
+    }
+    if (!n && g->start) {
+      uint64_t entry = go_function_pc(g->start->code);
+      if (entry) {
+        pcs[0] = entry + 1;
+      }
+    }
+    memcpy((uint8_t *)records + i * sizeof pcs, pcs, sizeof pcs);
+    if (labels) {
+      labels[i] = g->labels;
+    }
+    i++;
+  }
+  return i;
+}
+
+static int64_t gort_runtime_traceGoroutines(void *records, int64_t room) {
+  return gort_runtime_pprof_traceGoroutines(records, NULL, room);
+}
 
 /* Copy the exact prefix that fits, even when the final line is truncated. */
 static void go_stack_text(uint8_t *buf, int64_t room, int64_t *n, const char *s) {
@@ -2532,6 +2587,7 @@ static void go_start_routine(GoRoutine *g, GoFunc *f) {
   g->start = f;
 #ifdef GO_SITE_COUNT
   g->id = ++go_next_id;
+  g->labels = go_current ? go_current->labels : NULL;
 #endif
 #if defined(GO_SITE_COUNT) || !defined(GO_ON_ZX)
   g->older = go_youngest;

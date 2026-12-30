@@ -245,7 +245,9 @@ func generate(p *program, main *pkg, header string, sources *sourceMap, callback
 	}
 	used := func(name string) bool { return reached("runtime", name) }
 	// Stack inspection and allocation profiles need a frame chain and source map.
-	trace := used("tracePCs") || used("traceInfo") || used("traceStack") || used("readProfile")
+	trace := used("tracePCs") || used("traceInfo") || used("traceStack") || used("readProfile") ||
+		used("traceGoroutines") || reached("runtime/pprof", "traceGoroutines") || reached("runtime/pprof", "pcLimit") ||
+		reached("runtime/pprof", "runtime_setProfLabel") || reached("runtime/pprof", "runtime_getProfLabel")
 	if sources == nil && trace || !callbacks && used("watch") {
 		if trace {
 			sources = newSourceMap()

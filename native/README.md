@@ -68,6 +68,10 @@ block or zero to stop sampling. The collector counts frees after retaining
 objects queued for finalization. Pointer-free allocations smaller than eight
 bytes can share a 16-byte block. Programs that never read a heap profile omit
 the sampling hooks and tables.
+`runtime.GoroutineProfile` and `runtime/pprof` capture goroutine stacks and
+inherited labels. The `goroutine`, `heap`, `allocs` and custom profiles
+support text and compressed protobuf output. The portable scheduler does
+not yet provide CPU, thread creation, leak, mutex or blocking profiles.
 On collecting hosts, `runtime.SetFinalizer` queues unreachable objects for
 serial processing on a separate goroutine. `runtime.AddCleanup` callbacks can
 be stopped before they are queued. Conservative scanning may keep an object

@@ -184,7 +184,7 @@ func (p *program) check(path string) (*types.Package, error) {
 	if item.Standard && path == "internal/reflectlite" {
 		files = append(files, filepath.Join(item.Dir, "..", "..", "reflect", "iter.go"))
 	}
-	if files == nil || edwards || item.Standard && (path == "iter" || path == "os" || path == "internal/syscall/unix" || path == "net") {
+	if files == nil || edwards || item.Standard && (path == "iter" || path == "runtime/pprof" || path == "os" || path == "internal/syscall/unix" || path == "net") {
 		for _, name := range item.GoFiles {
 			// Keep the installed toolchain's directory traversal, symlink
 			// resolution and inode comparisons. Only the descriptor operations
@@ -247,6 +247,19 @@ func (p *program) check(path string) (*types.Package, error) {
 			file.Decls = slices.DeleteFunc(file.Decls, func(d ast.Decl) bool {
 				fn, ok := d.(*ast.FuncDecl)
 				return ok && fn.Recv == nil && (fn.Name.Name == "interfaceAddrTable" || fn.Name.Name == "interfaceTable")
+			})
+		}
+		// The installed pprof package owns profile formatting. Replace the
+		// hooks tied to Go's scheduler, allocator and executable addresses.
+		if item.Standard && path == "runtime/pprof" && filepath.Base(name) != "portable.go" {
+			file.Decls = slices.DeleteFunc(file.Decls, func(d ast.Decl) bool {
+				if fn, ok := d.(*ast.FuncDecl); ok {
+					switch fn.Name.Name {
+					case "lockProfiles", "runtime_expandFinalInlineFrame", "runtime_FrameSymbolName", "runtime_FrameStartLine", "readMapping", "pprof_goroutineProfileWithLabels", "writeHeapInternal":
+						return true
+					}
+				}
+				return false
 			})
 		}
 		item.files = append(item.files, file)

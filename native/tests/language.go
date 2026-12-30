@@ -1,5 +1,7 @@
 package main
 
+import "slices"
+
 type point struct{ x, y int }
 
 func (p *point) move(d int) { p.x += d }
@@ -32,6 +34,15 @@ func gmap[T, U any](in []T, f func(T) U) []U {
 }
 
 func main() {
+	rows := [][]int{{2}, {1, 3}, {1, 2}}
+	slices.SortFunc(rows, slices.Compare)
+	if rows[0][1] != 2 || rows[2][0] != 2 {
+		panic("inferred comparator signature")
+	}
+	large := &[2 << 20]byte{0: 1, 2<<20 - 1: 2}
+	if large[0]+large[len(large)-1] != 3 || large[30] != 0 {
+		panic("large array literal")
+	}
 	compareTexts()
 	a := [3]int{1, 2, 3}
 	b := a

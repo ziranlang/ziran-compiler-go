@@ -13,6 +13,7 @@ typedef struct {
 typedef struct GoProfileSite {
   struct GoProfileSite *next;
   uint32_t size;
+  int64_t pending;
   GoMemRecord record;
 } GoProfileSite;
 
@@ -80,8 +81,15 @@ static void go_profile_alloc(uint32_t offset) {
       go_no_memory();
     }
   }
-  site->record.allocated += size;
-  site->record.objects++;
+  /* After the first GC expose only blocks that have had a chance to be
+   * collected. In particular, reading a profile must not profile its own
+   * output buffer as live data for the preceding cycle. */
+  if (go_collections) {
+    site->pending++;
+  } else {
+    site->record.allocated += size;
+    site->record.objects++;
+  }
   go_samples[go_sample_count++] = (GoSample){offset, &site->record};
 }
 
@@ -99,6 +107,13 @@ static void go_profile_sweep(void) {
     }
   }
   go_sample_count = kept;
+  for (int i = 0; i < GO_PROFILE_BUCKETS; i++) {
+    for (GoProfileSite *s = go_profiles[i]; s; s = s->next) {
+      s->record.allocated += s->pending * s->size;
+      s->record.objects += s->pending;
+      s->pending = 0;
+    }
+  }
 }
 
 /* Count first so an undersized destination is left untouched. The cooperative
@@ -109,7 +124,7 @@ static int64_t gort_runtime_readProfile(void *out, int64_t room, bool all) {
     for (int i = 0; i < GO_PROFILE_BUCKETS; i++) {
       for (GoProfileSite *s = go_profiles[i]; s; s = s->next) {
         GoMemRecord *r = &s->record;
-        if (all || r->objects != r->released) {
+        if (r->objects && (all || r->objects != r->released)) {
           if (pass) {
             memcpy((uint8_t *)out + n * sizeof *r, r, sizeof *r);
           }

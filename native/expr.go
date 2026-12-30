@@ -277,9 +277,27 @@ func uses(info *types.Info, root ast.Node, object types.Object) bool {
 	return found
 }
 
+// Initialize addressed aggregates directly in their zeroed heap block. A
+// temporary copy of a compressor's tables can exhaust the ZX shadow stack.
+func (f *fn) literalAddress(e *ast.CompositeLit, t types.Type) string {
+	switch under(t).(type) {
+	case *types.Struct, *types.Array:
+		p := f.next("p")
+		f.temporary(p, types.NewPointer(t))
+		f.line("%s *%s = %s;", f.g.c(t), p, f.g.allocate(t, ""))
+		f.compositeInto(e, t, "(*"+p+")")
+		return p
+	}
+	return f.addressOf(f.composite(e, t), t)
+}
+
 func (f *fn) composite(e *ast.CompositeLit, t types.Type) string {
+	return f.compositeInto(e, t, "")
+}
+
+func (f *fn) compositeInto(e *ast.CompositeLit, t types.Type, dest string) string {
 	if elem := pointee(t); elem != nil {
-		return f.addressOf(f.composite(e, elem), elem)
+		return f.literalAddress(e, elem)
 	}
 	inner := func(x ast.Expr, to types.Type) string {
 		if literal, ok := x.(*ast.CompositeLit); ok && literal.Type == nil {
@@ -289,10 +307,13 @@ func (f *fn) composite(e *ast.CompositeLit, t types.Type) string {
 	}
 	switch u := under(t).(type) {
 	case *types.Struct:
-		if len(e.Elts) == 0 {
-			return f.g.zero(t)
+		value := dest
+		if dest == "" {
+			if len(e.Elts) == 0 {
+				return f.g.zero(t)
+			}
+			value = f.tmp(t, f.g.zero(t))
 		}
-		value := f.tmp(t, f.g.zero(t))
 		for i, item := range e.Elts {
 			if pair, ok := item.(*ast.KeyValueExpr); ok {
 				// A key can name a field of an embedded struct.
@@ -347,8 +368,11 @@ func (f *fn) composite(e *ast.CompositeLit, t types.Type) string {
 			size = max(size, at)
 		}
 		target := ""
-		value := f.next("t")
-		f.temporary(value, t)
+		value := dest
+		if dest == "" {
+			value = f.next("t")
+			f.temporary(value, t)
+		}
 		if s, ok := u.(*types.Slice); ok {
 			elem = s.Elem()
 			// Constant tables of plain numbers and text need no code.
@@ -356,7 +380,9 @@ func (f *fn) composite(e *ast.CompositeLit, t types.Type) string {
 			target = value + ".p"
 		} else {
 			elem = u.(*types.Array).Elem()
-			f.line("%s %s = %s;", f.g.c(t), value, f.g.zero(t))
+			if dest == "" {
+				f.line("%s %s = %s;", f.g.c(t), value, f.g.zero(t))
+			}
 			target = value + ".v"
 		}
 		if zeroSize(elem) {
@@ -449,7 +475,8 @@ func (f *fn) selector(e *ast.SelectorExpr) string {
 		case *types.Var:
 			return f.g.global(o)
 		case *types.Func:
-			return f.function(e.Sel)
+			// The whole selector carries the signature inferred by its caller.
+			return f.function(e)
 		}
 		unsupported(e.Pos(), "%s is not a value", e.Sel.Name)
 	}
@@ -748,7 +775,7 @@ func (f *fn) unary(e *ast.UnaryExpr) string {
 	switch e.Op {
 	case token.AND:
 		if literal, ok := ast.Unparen(e.X).(*ast.CompositeLit); ok {
-			return f.addressOf(f.expr(literal), f.t(literal))
+			return f.literalAddress(literal, f.t(literal))
 		}
 		return "(&" + f.place(e.X) + ")"
 	case token.ARROW:
