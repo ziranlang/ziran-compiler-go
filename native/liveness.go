@@ -10,18 +10,31 @@ import (
 	"strings"
 )
 
+type heldTemp struct {
+	name string
+	typ  types.Type
+}
+
 // A conservative collector can see a spilled intermediate long after its last
 // use. For programs with finalizers, release private copies once the enclosing
 // expression is evaluated. A nested call or branch owns its own suffix.
 func (f *fn) temporary(name string, t types.Type) {
 	if f.temps != nil && !pointerless(t) {
-		f.temps = append(f.temps, name)
+		f.temps = append(f.temps, heldTemp{name, t})
 	}
 }
 
 func (f *fn) releaseTemps(start int) {
-	for _, name := range f.temps[start:] {
-		f.line("go_release(&%s, sizeof %s);", name, name)
+	for _, temp := range f.temps[start:] {
+		// Clear private headers and pointers with a single typed volatile
+		// assignment. Other slots can have padding or an opaque C type.
+		name, t := temp.name, temp.typ
+		_, slice := under(t).(*types.Slice)
+		if isString(t) || slice || isInterface(t) || (scalar(t) && under(t) != types.Typ[types.UnsafePointer]) {
+			f.line("*(%s volatile *)&%s = %s;", f.g.c(t), name, f.g.zero(t))
+		} else {
+			f.line("go_release(&%s, sizeof %s);", name, name)
+		}
 	}
 	f.temps = f.temps[:start]
 }
@@ -30,7 +43,7 @@ func (f *fn) condition(e ast.Expr) string {
 	if !f.g.callbacks {
 		return f.expr(e)
 	}
-	f.temps = []string{}
+	f.temps = []heldTemp{}
 	v := f.expr(e)
 	if len(f.temps) != 0 {
 		v = f.tmp(types.Typ[types.Bool], v)
@@ -147,7 +160,7 @@ func (f *fn) transfer(e *ast.CallExpr, obj *types.Func, name string, sig *types.
 		}
 	}
 	// A fresh slice header is also private, even in a multi-result call.
-	if _, ok := under(t).(*types.Slice); ok && slices.Contains(f.temps, args[0]) {
+	if _, ok := under(t).(*types.Slice); ok && slices.ContainsFunc(f.temps, func(v heldTemp) bool { return v.name == args[0] }) {
 		slot = args[0]
 	}
 	if slot == "" {

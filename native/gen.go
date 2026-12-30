@@ -65,7 +65,7 @@ type gen struct {
 
 // A fn emits one C function.
 type fn struct {
-	temps               []string
+	temps               []heldTemp
 	lastCall            *ast.CallExpr
 	lastVars            []*types.Var
 	entry, literalCount int
@@ -991,7 +991,7 @@ func (g *gen) initializer(item *pkg, init *types.Initializer) string {
 	f.traceStart(name, item.types.Path()+".init", init.Rhs.Pos())
 	f.findBoxed(init.Rhs)
 	if g.callbacks {
-		f.temps = []string{}
+		f.temps = []heldTemp{}
 	}
 	if len(init.Lhs) == 1 {
 		v := init.Lhs[0]

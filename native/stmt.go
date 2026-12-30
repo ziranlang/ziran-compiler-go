@@ -27,7 +27,7 @@ func (f *fn) stmt(s ast.Stmt) {
 	if f.g.callbacks {
 		switch s.(type) {
 		case *ast.AssignStmt, *ast.DeclStmt, *ast.IncDecStmt, *ast.ExprStmt, *ast.SendStmt, *ast.GoStmt:
-			f.temps = []string{}
+			f.temps = []heldTemp{}
 			defer func() { f.releaseTemps(0); f.temps = nil }()
 		}
 	}
