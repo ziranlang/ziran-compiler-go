@@ -1700,6 +1700,18 @@ static int64_t gort_syscall_splice(int64_t in, int64_t *from, int64_t out, int64
   go_or_error(mkdirat((int)(fd), go_c_path(path), (mode_t)(mode)))
 #define gort_internal_syscall_unix_chmodAt(fd, path, mode, flags)                      \
   go_or_error(fchmodat((int)(fd), go_c_path(path), (mode_t)(mode), (int)(flags)))
+#define gort_syscall_fchownat(fd, path, uid, gid, flags)                               \
+  go_or_error(                                                                         \
+      fchownat((int)(fd), go_c_path(path), (uid_t)(uid), (gid_t)(gid), (int)(flags)))
+#define gort_syscall_truncate(path, size)                                              \
+  go_or_error(truncate(go_c_path(path), (off_t)(size)))
+
+static int64_t gort_syscall_utimesNano(GoString path, int64_t asec, int64_t ans,
+                                       int64_t msec, int64_t mns) {
+  struct timespec times[2] = {{asec, ans}, {msec, mns}};
+  return go_or_error(utimensat(AT_FDCWD, go_c_path(path), times, 0));
+}
+
 #define gort_syscall_unlinkAt gort_internal_syscall_unix_unlinkAt
 #define gort_internal_syscall_unix_unlinkAt(fd, path, flags)                           \
   go_or_error(unlinkat((int)(fd), go_c_path(path), (int)(flags)))
@@ -2076,6 +2088,38 @@ static int64_t gort_syscall_waitChild(int64_t pid, int32_t *status, int64_t opti
 #define gort_syscall_Getpid() ((int64_t)getpid())
 #define gort_syscall_Getppid() ((int64_t)getppid())
 
+#define gort_syscall_Getuid() ((int64_t)getuid())
+#define gort_syscall_Geteuid() ((int64_t)geteuid())
+#define gort_syscall_Getgid() ((int64_t)getgid())
+#define gort_syscall_Getegid() ((int64_t)getegid())
+#define gort_syscall_getgroups(b) go_or_error(getgroups((int)(b).n, (gid_t *)(b).p))
+
+/* ZX has its own file space. Ask the process provider for the path of the
+ * running executable, just as the host implementation asks procfs. */
+static int64_t go_executable_path(char *buf, size_t size) {
+#ifdef GO_ON_ZX
+  zx_value path = zxv_call1(zxv_value_service("process"),
+                            zxv_record("fact", zxv_string("execPath")));
+  if (!zxv_is_string(path)) {
+    return -ENOENT;
+  }
+  char *text = zxv_utf8(path);
+  if (!text) {
+    return -ENOMEM;
+  }
+  size_t n = strlen(text);
+  if (n < size) {
+    memcpy(buf, text, n);
+  }
+  free(text);
+  return (int64_t)n;
+#else
+  return go_or_error(readlink("/proc/self/exe", buf, size));
+#endif
+}
+
+#define gort_os_executablePath(b) go_executable_path((char *)(b).p, (size_t)(b).n)
+
 static int64_t go_cwd(char *buf, size_t size) {
   if (!getcwd(buf, size)) {
     return -errno;
@@ -2089,6 +2133,16 @@ static int64_t go_cwd(char *buf, size_t size) {
 /* Linux Utsname contains six consecutive 65-byte character arrays. */
 #define gort_syscall_uname(buf) go_or_error(uname((struct utsname *)(buf)))
 #define gort_os_hostname(b) go_or_error(gethostname((char *)(b).p, (size_t)(b).n))
+
+/* A new ZX namespace starts with just its root. Supply the standard Go
+ * temporary directory once. Leave TMPDIR and later removals to the program. */
+static void gort_os_initFileSpace(void) {
+#ifdef GO_ON_ZX
+  if (mkdir("/tmp", 01777) != 0 && errno != EEXIST) {
+    go_fatal("os: cannot initialize /tmp");
+  }
+#endif
+}
 
 static void gort_os_exit(int64_t code) {
   go_flush();

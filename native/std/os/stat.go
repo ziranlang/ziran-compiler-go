@@ -6,6 +6,8 @@ import (
 	"syscall"
 )
 
+const _UTIME_OMIT = unix.UTIME_OMIT
+
 var errPathEscapes = errors.New("path escapes from parent")
 
 type LinkError struct {

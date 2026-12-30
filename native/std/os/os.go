@@ -17,6 +17,7 @@ type file struct {
 const (
 	kindOpenFile = iota
 	kindPipe
+	kindNewFile
 )
 
 const DevNull = "/dev/null"
@@ -32,6 +33,9 @@ var (
 	Stderr = newFile(2, "/dev/stderr", kindOpenFile, false)
 	Args   = arguments()
 )
+
+func initFileSpace()
+func init() { initFileSpace() }
 
 func exit(code int)
 func argument(i int) *string
@@ -117,4 +121,19 @@ func Hostname() (string, error) {
 		}
 	}
 	return "", NewSyscallError("gethostname", syscall.ENAMETOOLONG)
+}
+
+func executablePath(b []byte) int
+
+func Executable() (string, error) {
+	for size := 256; ; size *= 2 {
+		b := make([]byte, size)
+		n := executablePath(b)
+		if n < 0 {
+			return "", NewSyscallError("executable", syscall.Errno(-n))
+		}
+		if n < size {
+			return string(b[:n]), nil
+		}
+	}
 }

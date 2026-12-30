@@ -224,3 +224,25 @@ func Getwd() (string, error) {
 		return string(b[:n-1]), nil
 	}
 }
+
+func Getuid() int
+func Geteuid() int
+func Getgid() int
+func Getegid() int
+func getgroups(groups []uint32) int
+func Getgroups() ([]int, error) {
+	n, err := check(getgroups(nil))
+	if err != nil || n == 0 {
+		return nil, err
+	}
+	ids := make([]uint32, n)
+	n, err = check(getgroups(ids))
+	if err != nil {
+		return nil, err
+	}
+	groups := make([]int, n)
+	for i := range groups {
+		groups[i] = int(ids[i])
+	}
+	return groups, nil
+}

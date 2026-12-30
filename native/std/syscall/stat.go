@@ -70,3 +70,41 @@ const (
 
 func flock(fd, op int) int
 func Flock(fd, op int) error { _, err := check(flock(fd, op)); return err }
+
+func NsecToTimespec(ns int64) Timespec {
+	t := Timespec{ns / 1e9, ns % 1e9}
+	if t.Nsec < 0 {
+		t.Sec--
+		t.Nsec += 1e9
+	}
+	return t
+}
+
+func utimesNano(path string, asec, ans, msec, mns int64) int
+func UtimesNano(path string, ts []Timespec) error {
+	if len(ts) != 2 || containsByte(path, 0) {
+		return EINVAL
+	}
+	_, err := check(utimesNano(path, ts[0].Sec, ts[0].Nsec, ts[1].Sec, ts[1].Nsec))
+	return err
+}
+
+func fchownat(fd int, path string, uid, gid, flags int) int
+func Fchownat(fd int, path string, uid, gid, flags int) error {
+	if containsByte(path, 0) {
+		return EINVAL
+	}
+	_, err := check(fchownat(fd, path, uid, gid, flags))
+	return err
+}
+func Chown(path string, uid, gid int) error  { return Fchownat(-100, path, uid, gid, 0) }
+func Lchown(path string, uid, gid int) error { return Fchownat(-100, path, uid, gid, 0x100) }
+
+func truncate(path string, size int64) int
+func Truncate(path string, size int64) error {
+	if containsByte(path, 0) {
+		return EINVAL
+	}
+	_, err := check(truncate(path, size))
+	return err
+}

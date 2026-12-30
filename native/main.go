@@ -165,6 +165,37 @@ func (i importer) Import(path string) (*types.Package, error) {
 	return i.p.check(path)
 }
 
+// These source files also contain platform-specific definitions supplied by
+// std/os. Keep the toolchain's portable operations and the entire dirFS type.
+var osFunctions = map[string][]string{
+	"file.go":       {"NewFile", "UserCacheDir", "UserConfigDir", "UserHomeDir", "DirFS"},
+	"file_unix.go":  {"newFileFromNewFile", "Truncate", "fixLongPath"},
+	"file_posix.go": {"Chown", "Lchown", "Chtimes", "chtimesUtimes"},
+	"proc.go":       {"Getuid", "Geteuid", "Getgid", "Getegid", "Getgroups"},
+	"env.go":        {"Expand", "ExpandEnv", "isShellSpecialVar", "isAlphaNum", "getShellName"},
+}
+
+func selectOS(file *ast.File, names []string) {
+	file.Decls = slices.DeleteFunc(file.Decls, func(d ast.Decl) bool {
+		switch decl := d.(type) {
+		case *ast.GenDecl:
+			if decl.Tok == token.IMPORT {
+				return false
+			}
+			if decl.Tok == token.TYPE && len(decl.Specs) == 1 {
+				return decl.Specs[0].(*ast.TypeSpec).Name.Name != "dirFS"
+			}
+		case *ast.FuncDecl:
+			if decl.Recv == nil {
+				return !slices.Contains(names, decl.Name.Name)
+			}
+			recv, ok := decl.Recv.List[0].Type.(*ast.Ident)
+			return !ok || recv.Name != "dirFS"
+		}
+		return true
+	})
+}
+
 // check type-checks one package after the packages it imports.
 func (p *program) check(path string) (*types.Package, error) {
 	item := p.packages[path]
@@ -196,7 +227,9 @@ func (p *program) check(path string) (*types.Package, error) {
 					"path.go", "path_unix.go", "root.go", "root_unix.go", "root_openat.go",
 					"root_nonwindows.go", "eloop_other.go", "tempfile.go", "exec.go", "exec_posix.go", "exec_linux.go", "exec_unix.go":
 				default:
-					continue
+					if osFunctions[name] == nil {
+						continue
+					}
 				}
 			}
 			if item.Standard && path == "internal/syscall/unix" && (name == "at.go" || name == "fchmodat_linux.go") {
@@ -212,6 +245,11 @@ func (p *program) check(path string) (*types.Package, error) {
 		file, err := parser.ParseFile(p.fset, name, nil, parser.SkipObjectResolution|parser.ParseComments)
 		if err != nil {
 			return nil, err
+		}
+		if item.Standard && path == "os" && filepath.Dir(name) == item.Dir {
+			if names := osFunctions[filepath.Base(name)]; names != nil {
+				selectOS(file, names)
+			}
 		}
 		if item.Standard && path == "internal/reflectlite" {
 			file.Name.Name = "reflectlite"
