@@ -35,8 +35,10 @@ go build -o gonative .
 - `std/` replaces the packages that depend on Go's own runtime, such as
   `runtime`, `sync`, `reflect`, `os` and `syscall`.
 
-ZX uses a nonmoving mark-and-sweep heap on hosts that provide live roots.
-The host C comparison builds do not collect. `os` covers standard streams,
+ZX and the 64-bit host C comparison builds use a nonmoving mark-and-sweep
+heap. ZX requires a host that supplies live roots. Host C scans saved registers
+and goroutine stacks conservatively within a 4 GiB virtual heap reservation.
+`os` covers standard streams,
 arguments, the environment, file I/O, metadata and directory-relative operations.
 `os.Root` uses the installed Go toolchain's path walker and the C99 descriptor
 API. The ZX file space is memory-backed and local to the image. The `net` package

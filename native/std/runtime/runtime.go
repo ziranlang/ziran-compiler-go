@@ -91,7 +91,7 @@ func Stack(buf []byte, all bool) int {
 	}
 	return traceStack(&buf[0], len(buf), all)
 }
-func KeepAlive(any)                       {}
+func KeepAlive(any)
 func SetFinalizer(obj any, finalizer any) {}
 func GOMAXPROCS(int) int                  { return 1 }
 func NumCPU() int                         { return 1 }

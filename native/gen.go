@@ -278,17 +278,17 @@ func (g *gen) marks(out *strings.Builder) {
 		if zeroSize(v.Type()) || pointerless(v.Type()) {
 			continue
 		}
-		line := fmt.Sprintf("  go_mark_range((uint32_t)(uintptr_t)&%s, sizeof %s);\n", name, name)
+		line := fmt.Sprintf("  go_mark_range((uintptr_t)&%s, sizeof %s);\n", name, name)
 		switch under(v.Type()).(type) {
 		case *types.Pointer, *types.Map, *types.Chan, *types.Signature, *types.Basic:
 			if !isString(v.Type()) {
-				line = fmt.Sprintf("  go_mark((uint32_t)(uintptr_t)%s);\n", name)
+				line = fmt.Sprintf("  go_mark((uintptr_t)%s);\n", name)
 			}
 		}
 		lines = append(lines, line)
 	}
 	sort.Strings(lines)
-	fmt.Fprintf(out, "#ifdef GO_ON_ZX\nstatic void go_mark_globals(void) {\n%s  go_mark_range((uint32_t)(uintptr_t)go_parked, sizeof go_parked);\n#ifdef GO_SITE_COUNT\n  go_mark((uint32_t)(uintptr_t)go_youngest);\n#endif\n}\n#endif\n\n", strings.Join(lines, ""))
+	fmt.Fprintf(out, "static void go_mark_globals(void) {\n%s  go_mark_range((uintptr_t)go_parked, sizeof go_parked);\n  go_mark((uintptr_t)go_timers);\n  go_mark((uintptr_t)go_first);\n  go_mark((uintptr_t)go_current);\n#if defined(GO_SITE_COUNT) || !defined(GO_ON_ZX)\n  go_mark((uintptr_t)go_youngest);\n#endif\n}\n\n", strings.Join(lines, ""))
 }
 
 func (g *gen) drain() {

@@ -84,6 +84,10 @@ func (f *fn) callWith(e *ast.CallExpr, keep keeper, inner *fn) string {
 	sig := f.sigOf(fun)
 	object, name := f.callTarget(fun, e.Args)
 	if object != nil {
+		// Boxing a pointer here leaves a second root in the caller's frame.
+		if inner == f && qualified(object) == "runtime.KeepAlive" && len(e.Args) == 1 && pointee(f.t(e.Args[0])) != nil {
+			return "go_keep(" + f.expr(e.Args[0]) + ")"
+		}
 		if object.Pkg() != nil && object.Pkg().Path() == "encoding/json" && object.Signature().Recv() == nil && len(e.Args) > 0 && len(e.Args) == sig.Params().Len() {
 			name = f.g.jsonCall(object, name, f.t(e.Args[len(e.Args)-1]))
 		}
@@ -173,6 +177,13 @@ func (f *fn) args(e *ast.CallExpr, sig *types.Signature, keep keeper, local bool
 			break
 		}
 		add(func() string {
+			// Pass a fresh allocation directly. A temporary in the caller would
+			// keep the object alive even after the callee drops its argument.
+			if c, ok := ast.Unparen(e.Args[i]).(*ast.CallExpr); ok && len(c.Args) == 1 && f.info.Types[c.Args[0]].IsType() && types.Identical(t, f.t(c)) {
+				if id, ok := ast.Unparen(c.Fun).(*ast.Ident); ok && f.info.Uses[id] == types.Universe.Lookup("new") {
+					return f.g.allocate(pointee(t), "")
+				}
+			}
 			// Borrow the string only for a proven read-only byte slice parameter.
 			if c, ok := ast.Unparen(e.Args[i]).(*ast.CallExpr); ok && target != nil && len(c.Args) == 1 &&
 				f.info.Types[c.Fun].IsType() && isBytes(f.t(c), types.Uint8) && isString(f.t(c.Args[0])) && f.g.readsBytes(target, i) {

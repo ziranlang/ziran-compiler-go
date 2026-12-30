@@ -1,4 +1,4 @@
-/* The Go heap on ZX: objects of one size share a span of pages, and a mark and sweep
+/* The Go heap: objects of one size share a span of pages, and a mark and sweep
  * collection finds the free ones. Words that a function still holds come from the ZX
  * runtime, which cannot tell an address from a number that looks like one. Such words
  * and those inside objects only keep memory; nothing ever moves. */
@@ -78,11 +78,41 @@ static int32_t go_class(int64_t size) {
   return GO_SMALL / 8 + 1 + i;
 }
 
+/* ZX addresses already fit in a page-table index. On a 64-bit host keep
+ * offsets in that same table and translate at the boundary. Reserve the
+ * address range once. Only pages touched by allocations need physical RAM. */
+#ifdef GO_ON_ZX
+#define GO_HEAP_BASE ((uintptr_t)0)
+typedef uint32_t GoRootWord;
+#else
+#include <sys/mman.h>
+static uintptr_t go_heap_base;
+#define GO_HEAP_BASE go_heap_base
+typedef uintptr_t GoRootWord;
+static void go_host_roots(void);
+#endif
+
+/* A live heap pointer must remain a full address across a collection. Do
+ * not let an optimizing host compiler rematerialize it from a saved offset. */
+#if !defined(GO_ON_ZX) && defined(__OPTIMIZE__)
+static inline void *go_heap_pointer(uintptr_t p) {
+  __asm__ volatile("" : "+r"(p));
+  return (void *)p;
+}
+#else
+#define go_heap_pointer(p) ((void *)(p))
+#endif
+
+static inline void *go_address(uint32_t offset) {
+  return go_heap_pointer(GO_HEAP_BASE + offset);
+}
+
 static void go_grow_heap(int32_t pages) {
   int64_t room = pages > GO_ARENA ? pages : GO_ARENA;
   if (room < go_reserved / 4) {
     room = go_reserved / 4;
   }
+#ifdef GO_ON_ZX
   uint32_t block = 0;
   if (room < 65536) {
     block = (uint32_t)(uintptr_t)calloc(1, (size_t)(room + 1) * GO_PAGE);
@@ -94,11 +124,29 @@ static void go_grow_heap(int32_t pages) {
   if (!block) {
     go_no_memory();
   }
+  uint32_t first = (block + GO_PAGE - 1) >> GO_PAGE_BITS;
+#else
+  if (!go_heap_base) {
+    void *base = mmap(NULL, (size_t)1 << 32, PROT_READ | PROT_WRITE,
+                      MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    if (base == MAP_FAILED) {
+      go_no_memory();
+    }
+    go_heap_base = (uintptr_t)base;
+  }
+  uint32_t first = go_high_page ? go_high_page : 1;
+  int64_t left = (UINT32_MAX >> GO_PAGE_BITS) - first;
+  if (pages > left) {
+    go_no_memory();
+  }
+  if (room > left) {
+    room = left;
+  }
+#endif
   if (!go_pages) {
     go_pages = go_table(1u << (32 - GO_PAGE_BITS), sizeof *go_pages);
     go_page_state = go_table(1u << (32 - GO_PAGE_BITS), 1);
   }
-  uint32_t first = (block + GO_PAGE - 1) >> GO_PAGE_BITS;
   memset(go_page_state + first, GO_PAGE_FRESH, (size_t)room);
   go_reserved += room;
   if (first < go_low_page) {
@@ -161,7 +209,13 @@ static inline bool go_marked(const GoSpan *span, int32_t i) {
 static void go_mark_globals(void);
 
 /* Marks the object that AT points into. */
-static void go_mark(uint32_t at) {
+static void go_mark(uintptr_t address) {
+#ifndef GO_ON_ZX
+  if (address - GO_HEAP_BASE > UINT32_MAX) {
+    return;
+  }
+#endif
+  uint32_t at = (uint32_t)(address - GO_HEAP_BASE);
   GoSpan *span = go_pages[at >> GO_PAGE_BITS];
   if (!span) {
     return;
@@ -191,11 +245,11 @@ static void go_mark(uint32_t at) {
   go_marking[go_marking_count++] = (GoPiece){span->start + i * span->size, span->size};
 }
 
-static void go_mark_range(uint32_t at, uint32_t size) {
-  const uint32_t *words = (const uint32_t *)(uintptr_t)at;
-  uint32_t low = go_low_page << GO_PAGE_BITS;
-  uint32_t room = (go_high_page - go_low_page) << GO_PAGE_BITS;
-  for (uint32_t i = 0; i < size / 4; i++) {
+static void go_mark_range(uintptr_t at, size_t size) {
+  const GoRootWord *words = (const GoRootWord *)at;
+  uintptr_t low = GO_HEAP_BASE + (go_low_page << GO_PAGE_BITS);
+  uintptr_t room = (go_high_page - go_low_page) << GO_PAGE_BITS;
+  for (size_t i = 0; i < size / sizeof(*words); i++) {
     if (words[i] - low < room) {
       go_mark(words[i]);
     }
@@ -204,6 +258,7 @@ static void go_mark_range(uint32_t at, uint32_t size) {
 
 /* Marks what the program can still reach. False when the host does not know. */
 static bool go_mark_live(void) {
+#ifdef GO_ON_ZX
   static uint32_t *roots;
   static int32_t room;
   uint32_t bounds[2] = {go_low_page << GO_PAGE_BITS, go_high_page << GO_PAGE_BITS};
@@ -223,10 +278,13 @@ static bool go_mark_live(void) {
     go_mark(roots[i] - 16);
     go_mark(roots[i] + 16);
   }
+#else
+  go_host_roots();
+#endif
   go_mark_globals();
   while (go_marking_count) {
     GoPiece piece = go_marking[--go_marking_count];
-    go_mark_range(piece.at, piece.size);
+    go_mark_range(GO_HEAP_BASE + piece.at, piece.size);
   }
   return true;
 }
@@ -303,14 +361,14 @@ static bool go_sweep(GoSpan *span, GoRun *run) {
   run->next = span->start + (uint32_t)first * span->size;
   run->end = span->start + (uint32_t)i * span->size;
   if (!span->fresh) {
-    memset((void *)(uintptr_t)run->next, 0, run->end - run->next);
+    memset(go_address(run->next), 0, run->end - run->next);
   }
   go_allocated += run->end - run->next;
   go_total += run->end - run->next;
   return true;
 }
 
-static void *go_refill(int64_t size, bool plain) {
+static uint32_t go_refill(int64_t size, bool plain) {
   if (go_allocated >= go_heap_limit) {
     go_collect();
   }
@@ -321,11 +379,11 @@ static void *go_refill(int64_t size, bool plain) {
     int32_t pages = (int32_t)((size + GO_PAGE - 1) >> GO_PAGE_BITS);
     GoSpan *span = go_new_span(0, (size + 7) & ~(int64_t)7, pages, plain);
     if (!span->fresh) {
-      memset((void *)(uintptr_t)span->start, 0, span->size);
+      memset(go_address(span->start), 0, span->size);
     }
     go_allocated += span->size;
     go_total += span->size;
-    return (void *)(uintptr_t)span->start;
+    return span->start;
   }
   int32_t class = go_class(size);
   uint32_t rounded =
@@ -343,19 +401,24 @@ static void *go_refill(int64_t size, bool plain) {
   }
   uint32_t at = run->next;
   run->next = at + rounded;
-  return (void *)(uintptr_t)at;
+  return at;
 }
 
-/* SIZE cleared bytes. PLAIN memory never holds a pointer. */
-static inline void *go_take(int64_t size, bool plain) {
+/* Keep the offset until the caller consumes it. Spilled host addresses in
+ * the allocator's retired stack frames can otherwise look like live roots. */
+static inline uint32_t go_take_offset(int64_t size, bool plain) {
   if ((uint64_t)size - 1 < GO_SMALL) {
     uint32_t class = (uint32_t)(size + 7) >> 3;
     GoRun *run = &go_runs[plain][class];
     uint32_t at = run->next, next = at + class * 8;
     if (next <= run->end) {
       run->next = next;
-      return (void *)(uintptr_t)at;
+      return at;
     }
   }
   return go_refill(size, plain);
+}
+
+static inline void *go_take(int64_t size, bool plain) {
+  return go_address(go_take_offset(size, plain));
 }

@@ -148,68 +148,23 @@ static void go_trace_value(GoAny value);
 #include <ziran.h>
 #endif
 
-#ifdef GO_ON_ZX
 #include "heap.h"
-#else
-/* A host C compiler only builds the tests. Memory comes from zeroed blocks there and
- * nothing is returned. */
-static int64_t go_block, go_block_end; /* Addresses. */
-
-static void *go_new_block(int64_t size) {
-  if (size > 65536) {
-    void *p = calloc(1, (size_t)size);
-    if (!p) {
-      fputs("fatal error: out of memory\n", stderr);
-      exit(2);
-    }
-    return p;
-  }
-  int64_t room = 1048576;
-  go_block = (int64_t)(uintptr_t)calloc(1, (size_t)room);
-  if (!go_block) {
-    fputs("fatal error: out of memory\n", stderr);
-    exit(2);
-  }
-  go_block_end = go_block + room;
-  int64_t at = go_block;
-  go_block += size;
-  return (void *)(uintptr_t)at;
-}
-
-static inline void *go_take(int64_t size, bool plain) {
-  (void)plain;
-  size = (size + 7) & ~(int64_t)7;
-  if (size == 0) {
-    size = 8;
-  }
-  if (size > go_block_end - go_block) {
-    return go_new_block(size);
-  }
-  int64_t at = go_block;
-  go_block += size;
-  return (void *)(uintptr_t)at;
-}
-
-static void go_collect(void) {
-}
-
-static int64_t go_live, go_total, go_allocated, go_heap_limit, go_reserved,
-    go_collections;
-static int go_heap_percent = 100;
-
-enum { GO_PAGE = 32768 };
-#endif
 
 static uint64_t go_zerobase;
 
+static inline void *go_storage(uint32_t offset) {
+  uintptr_t base = offset ? GO_HEAP_BASE : (uintptr_t)&go_zerobase;
+  return go_heap_pointer(base + offset);
+}
+
 /* SIZE cleared bytes that may come to hold pointers. */
 static inline void *go_new(int64_t size) {
-  return size ? go_take(size, false) : &go_zerobase;
+  return go_storage(size ? go_take_offset(size, false) : 0);
 }
 
 /* SIZE cleared bytes that never do. */
 static inline void *go_new_plain(int64_t size) {
-  return size ? go_take(size, true) : &go_zerobase;
+  return go_storage(size ? go_take_offset(size, true) : 0);
 }
 
 static inline void go_move(void *to, const void *from, int64_t n) {
@@ -2204,8 +2159,10 @@ typedef struct GoRoutine {
   GoFrame *frame, *called;
 #ifdef GO_SITE_COUNT
   GoTrace *trace;
-  struct GoRoutine *older, *newer;
   int64_t id;
+#endif
+#if defined(GO_SITE_COUNT) || !defined(GO_ON_ZX)
+  struct GoRoutine *older, *newer;
 #endif
   const void *key; /* What a parked goroutine waits for. */
   bool done;
@@ -2220,14 +2177,17 @@ typedef struct GoRoutine {
   ucontext_t context;
   void *stack;
   size_t stack_size;
+  uintptr_t stack_low;
 #endif
 } GoRoutine;
 
 static GoRoutine *go_current, *go_first, *go_last;
 static GoRoutine *go_parked[256];
 static int64_t go_alive;
-#ifdef GO_SITE_COUNT
+#if defined(GO_SITE_COUNT) || !defined(GO_ON_ZX)
 static GoRoutine *go_youngest;
+#endif
+#ifdef GO_SITE_COUNT
 static int64_t go_next_id;
 
 /* Copy the exact prefix that fits, even when the final line is truncated. */
@@ -2392,6 +2352,33 @@ static void go_resume(GoRoutine *g) {
 }
 #else
 static ucontext_t go_root;
+static uintptr_t go_scheduler_top;
+static GoRoutine *go_running;
+
+/* The host compiler uses downward-growing ucontext stacks. Capture the
+ * caller's spilled registers as well as the context's saved registers. */
+static __attribute__((noinline)) uintptr_t go_stack_limit(void) {
+  return (uintptr_t)__builtin_frame_address(0);
+}
+
+static void go_host_roots(void) {
+  ucontext_t registers = {0};
+  if (getcontext(&registers) != 0) {
+    go_fatal("cannot capture goroutine registers");
+  }
+  go_mark_range((uintptr_t)&registers, sizeof registers);
+  uintptr_t bottom = go_stack_limit();
+  if (!go_running && go_scheduler_top && bottom < go_scheduler_top) {
+    go_mark_range(bottom, go_scheduler_top - bottom);
+  }
+  for (GoRoutine *g = go_youngest; g; g = g->older) {
+    uintptr_t low = g == go_running ? bottom : g->stack_low;
+    uintptr_t top = (uintptr_t)g->stack + g->stack_size;
+    if (low && low >= (uintptr_t)g->stack && low < top) {
+      go_mark_range(low, top - low);
+    }
+  }
+}
 
 /* Reserve address space lazily. Deep calls must fit even before the host C
  * compiler has optimized their frames. Pages are committed on first use. */
@@ -2405,7 +2392,10 @@ static void go_entry(void) {
 }
 
 static void go_yield(void) {
+  go_current->stack_low = go_stack_limit();
   swapcontext(&go_current->context, &go_root);
+  /* Only suspended contexts contain live registers. */
+  memset(&go_current->context.uc_mcontext, 0, sizeof go_current->context.uc_mcontext);
 }
 
 static void go_begin(GoRoutine *g) {
@@ -2428,7 +2418,9 @@ static void go_begin(GoRoutine *g) {
 }
 
 static void go_resume(GoRoutine *g) {
+  go_running = g;
   swapcontext(&go_root, &g->context);
+  go_running = NULL;
   if (g->done && g->stack_size == GO_WORKER_STACK) {
     *(void **)g->stack = go_free_stack;
     go_free_stack = g->stack;
@@ -2442,6 +2434,8 @@ static void go_start(GoFunc *f) {
   g->start = f;
 #ifdef GO_SITE_COUNT
   g->id = ++go_next_id;
+#endif
+#if defined(GO_SITE_COUNT) || !defined(GO_ON_ZX)
   g->older = go_youngest;
   if (go_youngest) {
     go_youngest->newer = g;
@@ -2508,7 +2502,8 @@ static bool go_timer_remove(GoTimer *t) {
     return false;
   }
   t->at = 0;
-  GoTimer *last = go_timers[go_timer_count--];
+  GoTimer *last = go_timers[go_timer_count];
+  go_timers[go_timer_count--] = NULL;
   if (last != t) {
     go_timer_place(last, i);
   }
@@ -2608,6 +2603,9 @@ static bool gort_os_signal_signal_ignored(uint32_t n) {
 #include "netpoll.h"
 
 static void go_schedule(GoFunc *start) {
+#ifndef GO_ON_ZX
+  go_scheduler_top = (uintptr_t)__builtin_frame_address(0);
+#endif
   go_start(start);
   GoRoutine *first = go_first;
   for (int turn = 0;; turn++) {
@@ -2660,6 +2658,11 @@ static void go_schedule(GoFunc *start) {
     g->trace = go_top;
     go_top = 0;
     if (g->done) {
+      g->trace = 0;
+    }
+#endif
+#if defined(GO_SITE_COUNT) || !defined(GO_ON_ZX)
+    if (g->done) {
       if (g->older) {
         g->older->newer = g->newer;
       }
@@ -2668,7 +2671,6 @@ static void go_schedule(GoFunc *start) {
       } else {
         go_youngest = g->older;
       }
-      g->trace = 0;
       g->older = g->newer = 0;
     }
 #endif
@@ -2723,6 +2725,16 @@ static void go_wake(const void *key, bool all) {
       return;
     }
   }
+}
+
+/* Force a use at the point of KeepAlive, even under optimization. Never
+ * retain the object in the runtime after the call. */
+static void *volatile go_keep_anchor;
+
+#define go_keep(p) ((void)(go_keep_anchor = (p)), (void)(go_keep_anchor = NULL))
+
+static void gort_runtime_KeepAlive(GoAny value) {
+  go_keep(value.data);
 }
 
 static void gort_runtime_Gosched(void) {

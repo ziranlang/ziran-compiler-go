@@ -2,11 +2,11 @@
  * goroutines. No Go code can import the toolchain's internal/poll directly. */
 #include "../runtime.h"
 #include <assert.h>
-#ifdef GO_ON_ZX
+
 static void go_mark_globals(void) {
-  go_mark_range((uint32_t)(uintptr_t)go_parked, sizeof go_parked);
+  go_mark_range((uintptr_t)go_parked, sizeof go_parked);
 }
-#endif
+
 static GoString go_describe(GoCode code, void *data) {
   abort();
 }

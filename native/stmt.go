@@ -95,11 +95,24 @@ func (f *fn) stmt(s ast.Stmt) {
 	case *ast.SendStmt:
 		elem := under(f.t(s.Chan)).(*types.Chan).Elem()
 		c := f.tmp(f.t(s.Chan), f.expr(s.Chan))
-		f.line("go_send(%s, &%s);", c, f.tmp(elem, f.convert(f.expr(s.Value), f.t(s.Value), elem)))
+		value := f.convert(f.expr(s.Value), f.t(s.Value), elem)
+		if !strings.HasPrefix(value, "t_") || !fixed(value) {
+			value = f.tmp(elem, value)
+		}
+		f.line("go_send(%s, &%s);", c, value)
+		f.dropChannelCopy(value, elem)
 	case *ast.SelectStmt:
 		f.selects(s, label)
 	default:
 		unsupported(s.Pos(), "%T is not supported yet", s)
+	}
+}
+
+// Channel operations need an addressable copy until the transfer completes.
+// Leaving it on the stack after that keeps the payload alive unnecessarily.
+func (f *fn) dropChannelCopy(name string, t types.Type) {
+	if !pointerless(t) {
+		f.line("go_zero(&%s, sizeof %s);", name, name)
 	}
 }
 
@@ -344,7 +357,11 @@ func (f *fn) assign(s *ast.AssignStmt) {
 					return
 				}
 			}
-			f.store(s.Lhs[0], f.expr(s.Rhs[0]), f.t(s.Rhs[0]), define)
+			value := f.expr(s.Rhs[0])
+			f.store(s.Lhs[0], value, f.t(s.Rhs[0]), define)
+			if recv, ok := ast.Unparen(s.Rhs[0]).(*ast.UnaryExpr); ok && recv.Op == token.ARROW {
+				f.dropChannelCopy(value, f.t(s.Rhs[0]))
+			}
 			return
 		}
 		// Operands of index and pointer targets are read before any store.
@@ -397,6 +414,9 @@ func (f *fn) assign(s *ast.AssignStmt) {
 		} else {
 			f.store(e, values[i], results[i], define)
 		}
+	}
+	if recv, ok := ast.Unparen(s.Rhs[0]).(*ast.UnaryExpr); ok && recv.Op == token.ARROW {
+		f.dropChannelCopy(values[0], results[0])
 	}
 }
 
@@ -826,6 +846,7 @@ func (f *fn) ranges(s *ast.RangeStmt, label string) {
 		f.line("%s %s = %s;", f.g.c(u.Elem()), item, f.g.zero(u.Elem()))
 		f.line("if (!go_receive(%s, &%s)) break;", c, item)
 		f.rangeAssign(s, item, u.Elem(), "", nil)
+		f.dropChannelCopy(item, u.Elem())
 	case *types.Signature:
 		f.scopes = f.scopes[:len(f.scopes)-1]
 		f.rangeFunction(s, u, label)

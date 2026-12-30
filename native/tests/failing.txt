@@ -1,8 +1,6 @@
 deferfin.go
 finprofiled.go
 fixedbugs/issue15002.go
-fixedbugs/issue15277.go
-fixedbugs/issue15281.go
 fixedbugs/issue16037_run.go
 fixedbugs/issue24491b.go
 fixedbugs/issue27518b.go
@@ -20,7 +18,6 @@ fixedbugs/issue79874.go
 fixedbugs/issue8606b.go
 fixedbugs/issue9321.go
 heapsampling.go
-init1.go
 mallocfin.go
 maplinear.go
 nilptr.go

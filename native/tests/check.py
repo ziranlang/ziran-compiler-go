@@ -113,8 +113,6 @@ def main():
         subprocess.run(['go', 'build', '-o', tool, '.'], cwd=ROOT, check=True)
         if not options.go:
             sources = sorted(HERE.glob('*.go'))
-            if not options.zx:  # A host build has no collector.
-                sources = [s for s in sources if s.stem != 'heap']
             problems = [p for p in pool.map(lambda s: compare(tool, s, folder, options.zx), sources) if p]
             print('\n'.join(problems + [f'{len(sources) - len(problems)} of {len(sources)} programs match Go']))
             raise SystemExit(bool(problems))
