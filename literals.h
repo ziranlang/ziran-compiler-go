@@ -25,7 +25,9 @@ static Text number(Parser *p, Text token) {
     if (*end || end == s || (hex && !strpbrk(s, "pP")) || v > 1.7976931348623157e308) {
       fail(p, "invalid float literal");
     }
-    return format(p, "%.17g", v);
+    char text[48];
+    zx_format_number(v, text, sizeof text);
+    return source_text(p->src->arena, text, strlen(text));
   }
   int base = prefix ? (hex ? 16 : strchr("bB", s[1]) ? 2 : 8) : s[0] == '0' ? 8 : 10;
   Text start = s + (prefix ? 2 : 0);
