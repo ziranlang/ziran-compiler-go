@@ -7,10 +7,19 @@ struct Method {
 };
 typedef struct GoType GoType;
 
+typedef struct GoField GoField;
+
+struct GoField {
+  Text name, kind, tag, code;
+  GoType *embedded;
+  GoField *next;
+};
+
 struct GoType {
   Text name, code;
   GoType *next;
   int record;
+  GoField *fields;
 };
 
 static GoType *lookup_type(Parser *p, Text name) {
@@ -34,6 +43,8 @@ static Text nested_type(Parser *p) {
 
 static Text imported_type(Parser *p);
 static Text assertion_type(Parser *p);
+
+static Text record_type(Parser *p, GoType *record);
 
 static Text type(Parser *p) {
   Text external = imported_type(p);
@@ -115,29 +126,7 @@ static Text type(Parser *p) {
     return "any";
   }
   if (take(p, "struct")) {
-    Text fields = "";
-    need(p, "{");
-    while (!take(p, "}")) {
-      Text field = name(p);
-      Text kind;
-      if (at(p, ";") || at(p, "}") || *p->tok->text == '`' || *p->tok->text == '"') {
-        GoType *embedded = lookup_type(p, field);
-        if (!embedded) {
-          fail(p, "unknown embedded type");
-        }
-        kind = embedded->code;
-      } else {
-        kind = nested_type(p);
-      }
-      if (*p->tok->text == '`' || *p->tok->text == '"') {
-        pop(p);
-      }
-      fields = format(p, "%s$go_%s:%s;", fields, field, kind);
-      if (!at(p, "}")) {
-        need(p, ";");
-      }
-    }
-    return format(p, "{%s}", fields);
+    return record_type(p, NULL);
   }
   GoType *t = lookup_type(p, p->tok->text);
   if (t) {
@@ -147,15 +136,70 @@ static Text type(Parser *p) {
   fail(p, "unsupported type");
 }
 
+/* Retain the declaration order and tags for consumers such as encoding/json.
+   Construct zero values for each instance, including nested records. */
+static Text record_type(Parser *p, GoType *record) {
+  Text fields = "", defaults = "";
+  GoField **tail = record ? &record->fields : NULL;
+  need(p, "{");
+  while (!take(p, "}")) {
+    Text field = name(p);
+    int anonymous =
+        at(p, ";") || at(p, "}") || *p->tok->text == '`' || *p->tok->text == '"';
+    Text declared = anonymous ? field : p->tok->text;
+    GoType *named = lookup_type(p, declared);
+    if (anonymous && !named) {
+      fail(p, "unknown embedded type");
+    }
+    Text kind = anonymous ? named->code : nested_type(p);
+    Text tag = NULL;
+    if (*p->tok->text == '`' || *p->tok->text == '"') {
+      tag = pop(p);
+    }
+    fields = format(p, "%s$go_%s:%s;", fields, field, kind);
+    if (tail) {
+      Text zero = named && named->record  ? format(p, "$zero_%s()", named->name)
+                  : same(kind, "string")  ? "''"
+                  : same(kind, "number")  ? "0"
+                  : same(kind, "boolean") ? "false"
+                                          : "{nilFlag:true}";
+      defaults = format(p, "%s,$go_%s:%s", defaults, field, zero);
+      *tail = source_alloc(p->src->arena, sizeof **tail);
+      **tail = (GoField){field, declared, tag, kind, anonymous ? named : NULL, NULL};
+      tail = &(*tail)->next;
+    }
+    if (!at(p, "}")) {
+      need(p, ";");
+    }
+  }
+  if (record) {
+    emit(p, format(p, "function $zero_%s():any{return {$kind:'%s'%s};}\n", record->name,
+                   record->name, defaults));
+  }
+  return format(p, "{%s}", fields);
+}
+
 static void define_type(Parser *p) {
   Text key = name(p);
   if (lookup_type(p, key)) {
     fail(p, "duplicate type");
   }
   take(p, "=");
-  Text code = type(p);
   GoType *t = source_alloc(p->src->arena, sizeof *t);
-  *t = (GoType){key, code, p->types, *code == '{' && code[1] != '['};
+  *t = (GoType){.name = key, .next = p->types};
+  if (take(p, "struct")) {
+    t->record = 1;
+    t->code = record_type(p, t);
+  } else {
+    GoType *base = lookup_type(p, p->tok->text);
+    t->code = type(p);
+    if (base && base->record) {
+      t->record = 1;
+      t->fields = base->fields;
+      emit(p, format(p, "function $zero_%s():any{return {...$zero_%s(),$kind:'%s'};}\n",
+                     key, base->name, key));
+    }
+  }
   p->types = t;
 }
 
@@ -212,7 +256,7 @@ static Text composite(Parser *p) {
     }
     return format(p, "$array([%s],%s,null,%s)", items, length ? length : "null", z);
   }
-  Text result = format(p, "({$kind:'%s',%s})", declared, items);
+  Text result = format(p, "({...$zero_%s(),%s})", declared, items);
   Text methods = "";
   for (Method *m = p->methods; m; m = m->next) {
     if (same(m->receiver, declared)) {

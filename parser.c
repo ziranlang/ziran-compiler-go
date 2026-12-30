@@ -561,7 +561,7 @@ static Text declaration(Parser *p, int constant) {
     }
     GoType *record = lookup_type(p, p->tok->text);
     if (record && record->record) {
-      zero = format(p, "({$kind:'%s'} as any)", record->name);
+      zero = format(p, "$zero_%s()", record->name);
     }
     if (at(p, "error") || at(p, "any")) {
       zero = "({nilFlag:true})";
@@ -1117,10 +1117,10 @@ static void function(Parser *p) {
     Text constraint = type(p);
     need(p, "]");
     GoType *t = source_alloc(p->src->arena, sizeof *t);
-    *t = (GoType){key, constraint, outer, 0};
+    *t = (GoType){key, constraint, outer, 0, NULL};
     p->types = t;
     GoType *g = source_alloc(p->src->arena, sizeof *g);
-    *g = (GoType){fn, constraint, p->generics, 0};
+    *g = (GoType){fn, constraint, p->generics, 0, NULL};
     p->generics = g;
   }
   if (receiver) {
