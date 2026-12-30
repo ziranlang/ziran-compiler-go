@@ -186,11 +186,18 @@ func generate(p *program, main *pkg, header string, sources *sourceMap, callback
 	done := map[*types.Initializer]bool{}
 	bodies := map[*types.Initializer]string{}
 	var initFunctions = map[*pkg]string{}
+	// time/tzdata only registers a lookup function. Defer its reachability
+	// decision until the time package actually reads the registered loader.
+	var zoneInit *types.Func
 	for _, item := range p.order {
 		for _, file := range item.files {
 			for _, decl := range file.Decls {
 				if f, ok := decl.(*ast.FuncDecl); ok && f.Recv == nil && f.Name.Name == "init" {
 					object := item.info.Defs[f.Name].(*types.Func)
+					if item.Standard && item.ImportPath == "time/tzdata" {
+						zoneInit = object
+						continue
+					}
 					initFunctions[item] += "  " + g.function(object, nil) + "();\n"
 				}
 			}
@@ -199,6 +206,14 @@ func generate(p *program, main *pkg, header string, sources *sourceMap, callback
 	for again := true; again; {
 		again = false
 		g.drain()
+		if item := p.packages["time"]; zoneInit != nil && item != nil {
+			loader, _ := item.types.Scope().Lookup("loadFromEmbeddedTZData").(*types.Var)
+			if g.globals[loader] != "" {
+				initFunctions[p.packages["time/tzdata"]] = "  " + g.function(zoneInit, nil) + "();\n"
+				zoneInit = nil
+				again = true
+			}
+		}
 		for _, item := range p.order {
 			for _, init := range item.info.InitOrder {
 				if done[init] {

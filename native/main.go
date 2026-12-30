@@ -31,7 +31,8 @@ var listEnv = []string{"GOOS=linux", "GOARCH=mips64le", "CGO_ENABLED=0", "GOWORK
 
 var sizes = &types.StdSizes{WordSize: 8, MaxAlign: 8}
 
-const listTags = "purego,math_big_pure_go"
+// ZX has no system zoneinfo directory. Use the selected Go toolchain's IANA database.
+const listTags = "purego,math_big_pure_go,timetzdata"
 
 type listed struct {
 	ImportPath, Dir, Name string
