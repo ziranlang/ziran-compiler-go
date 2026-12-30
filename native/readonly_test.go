@@ -20,6 +20,7 @@ func store(b []byte) []byte { return b[:] }
 func main() {
     s:="hello"
     println(read([]byte(s),[]byte(s)))
+    for i, c := range []byte(s) { println(i,c) }
     change([]byte(s))
     println(*retain([]byte(s)),len(store([]byte(s))))
 }`
@@ -31,7 +32,7 @@ func main() {
 		t.Fatal(err)
 	}
 	code := compile(p, p.packages["command-line-arguments"], "")
-	// Only the second argument of read can borrow the immutable bytes.
+	// The range and second argument of read borrow the immutable bytes.
 	if n := bytes.Count(code, []byte("go_bytes_of_text(")); n != 4 {
 		t.Fatalf("got %d string copies, want 4", n)
 	}

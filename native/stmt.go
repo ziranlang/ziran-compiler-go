@@ -837,6 +837,13 @@ func (f *fn) ranges(s *ast.RangeStmt, label string) {
 		f.line("for (%s %s = 0; %s < %s; %s++) {", f.g.c(kind), i, i, end, i)
 		f.rangeAssign(s, i, kind, "", nil)
 	case *types.Slice:
+		// Range exposes only indices and byte values. Snapshot the string
+		// header once, even when the loop changes the source variable.
+		if source := f.byteSource(s.X); source != nil {
+			text := f.tmp(types.Typ[types.String], f.expr(source))
+			array(text+".p", u.Elem(), text+".n")
+			break
+		}
 		items := f.tmp(t, f.expr(s.X))
 		array(items+".p", u.Elem(), items+".n")
 	case *types.Array:

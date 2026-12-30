@@ -7,6 +7,16 @@ import (
 	"slices"
 )
 
+// byteSource returns the string behind a direct byte slice conversion. A
+// consumer that cannot expose or modify the slice can read its bytes in place.
+func (f *fn) byteSource(e ast.Expr) ast.Expr {
+	c, ok := ast.Unparen(e).(*ast.CallExpr)
+	if ok && len(c.Args) == 1 && f.info.Types[c.Fun].IsType() && isBytes(f.t(c), types.Uint8) && isString(f.t(c.Args[0])) {
+		return c.Args[0]
+	}
+	return nil
+}
+
 // readsBytes proves a parameter only observes the contents and length of a
 // []byte. Escape analysis alone cannot rule out a write through a local alias.
 // Reject aliases, address-taking, nil tests and unknown or recursive calls.

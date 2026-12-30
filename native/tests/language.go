@@ -49,6 +49,24 @@ func main() {
 		panic("nested array literal")
 	}
 	compareTexts()
+	type octets []byte
+	text := "水\x00\xff"
+	calls := 0
+	source := func() string {
+		calls++
+		return text
+	}
+	var observed []byte
+	for i, b := range octets(source()) {
+		text = "changed"
+		if i != len(observed) {
+			panic("byte offset")
+		}
+		observed = append(observed, b)
+	}
+	if string(observed) != "水\x00\xff" || calls != 1 {
+		panic("byte range snapshot")
+	}
 	order := ""
 	part := func(x string) string { order += x; return x }
 	joined := part("a") + (part("水") + part("")) + "b" + part("c")

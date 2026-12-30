@@ -208,9 +208,8 @@ func (f *fn) args(e *ast.CallExpr, sig *types.Signature, keep keeper, local bool
 				}
 			}
 			// Borrow the string only for a proven read-only byte slice parameter.
-			if c, ok := ast.Unparen(e.Args[i]).(*ast.CallExpr); ok && target != nil && len(c.Args) == 1 &&
-				f.info.Types[c.Fun].IsType() && isBytes(f.t(c), types.Uint8) && isString(f.t(c.Args[0])) && f.g.readsBytes(target, i) {
-				s := f.tmp(types.Typ[types.String], f.expr(c.Args[0]))
+			if source := f.byteSource(e.Args[i]); source != nil && target != nil && f.g.readsBytes(target, i) {
+				s := f.tmp(types.Typ[types.String], f.expr(source))
 				return fmt.Sprintf("((%s){(void *)%s.p, %s.n, %s.n})", f.g.c(t), s, s, s)
 			}
 			return f.argumentValue(e.Args[i], t)
