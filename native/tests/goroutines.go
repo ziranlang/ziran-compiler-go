@@ -41,7 +41,34 @@ func exitWithDefers(done chan string) {
 	done <- "continued"
 }
 
+// Only the buffered slots retain these values across a collection. Exercise
+// both sides of a wrapped ring and zero-sized slots in a closed channel.
+func buffered() {
+	c := make(chan *[8]int, 2)
+	c <- &[8]int{1}
+	c <- &[8]int{2}
+	if (<-c)[0] != 1 {
+		panic("first slot")
+	}
+	c <- &[8]int{3}
+	close(c)
+	runtime.GC()
+	if (<-c)[0] != 2 || (<-c)[0] != 3 || <-c != nil {
+		panic("wrapped slots")
+	}
+	empty := make(chan struct{}, 1)
+	empty <- struct{}{}
+	close(empty)
+	if _, ok := <-empty; !ok {
+		panic("missing zero-sized value")
+	}
+	if _, ok := <-empty; ok {
+		panic("extra zero-sized value")
+	}
+}
+
 func main() {
+	buffered()
 	exit := make(chan string)
 	go func() {
 		defer close(exit)

@@ -3364,7 +3364,6 @@ typedef struct {
 
 struct GoChan {
   int64_t size, room, count, head;
-  char *items;
   bool closed;
   GoQueue senders, receivers;
 };
@@ -3376,14 +3375,20 @@ typedef struct {
 } GoCase;
 
 static GoChan *go_chan_new(int64_t size, int64_t room) {
-  if (room < 0 || (size && room > 2147483647 / size)) {
+  int64_t header = sizeof(GoChan);
+  if (room < 0 || size < 0 || (size && room > (INT32_MAX - header) / size)) {
     go_panic_text("makechan: size out of range");
   }
-  GoChan *c = go_new(sizeof *c);
+  /* A channel and its ring have the same lifetime. Keep both in one
+     scanned allocation so buffered pointers stay reachable through c. */
+  GoChan *c = go_new(header + size * room);
   c->size = size;
   c->room = room;
-  c->items = go_new(size * room);
   return c;
+}
+
+static inline char *go_chan_item(GoChan *c, int64_t index) {
+  return (char *)(c + 1) + index * c->size;
 }
 
 static void go_queue_add(GoQueue *q, GoWait *w) {
@@ -3451,14 +3456,14 @@ static bool go_try_send(GoChan *c, const void *data) {
   if (at >= c->room) {
     at -= c->room;
   }
-  go_copy(c->items + at * c->size, data, c->size);
+  go_copy(go_chan_item(c, at), data, c->size);
   return true;
 }
 
 static bool go_try_receive(GoChan *c, void *data, bool *ok) {
   *ok = true;
   if (c->count) {
-    char *item = c->items + c->head * c->size;
+    char *item = go_chan_item(c, c->head);
     if (data) {
       go_copy(data, item, c->size);
     }
@@ -3473,7 +3478,7 @@ static bool go_try_receive(GoChan *c, void *data, bool *ok) {
       if (at >= c->room) {
         at -= c->room;
       }
-      go_copy(c->items + at * c->size, w->data, c->size);
+      go_copy(go_chan_item(c, at), w->data, c->size);
       go_finish(w, true);
     }
     return true;
