@@ -56,7 +56,22 @@ def compare(tool, source, folder, zx):
             if source.stem == 'files':
                 cwd = folder / name
                 cwd.mkdir()
-            return run(args, 100, cwd=cwd)
+            code, data = run(args, 100, cwd=cwd)
+            if source.stem != 'execution' or code:
+                return code, data
+            # Verify the wire format and transitions with Go's own reader.
+            # IDs, timestamps and the runtime's own goroutines vary per run.
+            trace = folder / (name + '.trace')
+            trace.write_bytes(data)
+            code, parsed = run(['go', 'tool', 'trace', '-d=parsed', trace])
+            if code:
+                return code, parsed[:1000]
+            markers = [b' TaskBegin ', b' RegionBegin ', b' Category="name" Message="canvas"',
+                       b' RegionEnd ', b' TaskEnd ']
+            counts = [parsed.count(marker) for marker in markers]
+            if counts != [1, 1, 3000, 1, 1]:
+                return 1, f'incomplete execution trace: {counts}'.encode()
+            return 0, b''
         got = execute(command, 'files-ziran')
         code, text = run(['go', 'build', '-o', folder / (source.stem + '.go.bin'), source])
         want = execute([folder / (source.stem + '.go.bin')], 'files-go')

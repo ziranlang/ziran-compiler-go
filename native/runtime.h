@@ -2255,6 +2255,10 @@ typedef struct GoRoutine {
   GoFrame *frame, *called;
 #ifdef GO_SITE_COUNT
   GoTrace *trace;
+#ifdef GO_HAS_EVENTS
+  uint64_t event_seq;
+  bool event_waiting, event_queued;
+#endif
   void *labels;
   int64_t id;
 #endif
@@ -2382,7 +2386,18 @@ static int64_t gort_runtime_traceStack(uint8_t *buf, int64_t room, bool all) {
 }
 #endif
 
+#ifdef GO_HAS_EVENTS
+#include "events.h"
+#endif
+
 static void go_ready(GoRoutine *g) {
+#ifdef GO_HAS_EVENTS
+  g->event_queued = true;
+  if (go_events.active && g->event_waiting) {
+    g->event_waiting = false;
+    GO_EVENT(GO_EV_UNBLOCK, g->id, ++g->event_seq, go_event_stack());
+  }
+#endif
   g->next = 0;
   if (go_last) {
     go_last->next = g;
@@ -2587,6 +2602,11 @@ static void go_start_routine(GoRoutine *g, GoFunc *f) {
   g->start = f;
 #ifdef GO_SITE_COUNT
   g->id = ++go_next_id;
+#ifdef GO_HAS_EVENTS
+  if (go_events.active) {
+    GO_EVENT(GO_EV_CREATE, g->id, 0, go_event_stack());
+  }
+#endif
   g->labels = go_current ? go_current->labels : NULL;
 #endif
 #if defined(GO_SITE_COUNT) || !defined(GO_ON_ZX)
@@ -2824,7 +2844,23 @@ static void go_schedule(GoFunc *start) {
 #ifdef GO_SITE_COUNT
     go_top = g->trace;
 #endif
+#ifdef GO_HAS_EVENTS
+    g->event_queued = false;
+    if (go_events.active) {
+      GO_EVENT(GO_EV_START, g->id, ++g->event_seq);
+    }
+#endif
     go_resume(g);
+#ifdef GO_HAS_EVENTS
+    if (go_events.active) {
+      if (g->done) {
+        go_event_record(GO_EV_DESTROY, NULL, 0);
+      } else {
+        g->event_waiting = !g->event_queued;
+        GO_EVENT(g->event_queued ? GO_EV_STOP : GO_EV_BLOCK, 0, go_event_stack());
+      }
+    }
+#endif
 #ifdef GO_SITE_COUNT
     g->trace = go_top;
     go_top = 0;

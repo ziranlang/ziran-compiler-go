@@ -245,7 +245,11 @@ func generate(p *program, main *pkg, header string, sources *sourceMap, callback
 	}
 	used := func(name string) bool { return reached("runtime", name) }
 	// Stack inspection and allocation profiles need a frame chain and source map.
-	trace := used("tracePCs") || used("traceInfo") || used("traceStack") || used("readProfile") ||
+	events := used("startEvents") || used("readEvents") || used("StopTrace")
+	for _, name := range []string{"userLog", "userTaskCreate", "userTaskEnd", "userRegion", "runtime_traceAdvance", "runtime_traceClockNow", "runtime_traceClockUnitsPerSecond"} {
+		events = events || reached("runtime/trace", name)
+	}
+	trace := events || used("tracePCs") || used("traceInfo") || used("traceStack") || used("readProfile") ||
 		used("traceGoroutines") || reached("runtime/pprof", "traceGoroutines") || reached("runtime/pprof", "pcLimit") ||
 		reached("runtime/pprof", "runtime_setProfLabel") || reached("runtime/pprof", "runtime_getProfLabel")
 	if sources == nil && trace || !callbacks && used("watch") {
@@ -256,6 +260,9 @@ func generate(p *program, main *pkg, header string, sources *sourceMap, callback
 	}
 	if sources != nil {
 		header = fmt.Sprintf("#define GO_SITE_COUNT %d\n", len(sources.sites)) + header
+	}
+	if events {
+		header = "#define GO_HAS_EVENTS 1\n" + header
 	}
 	if used("readProfile") {
 		header = "#define GO_HAS_PROFILE 1\n" + header

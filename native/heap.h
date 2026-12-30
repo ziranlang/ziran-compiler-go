@@ -274,6 +274,10 @@ static void go_mark_callbacks(void);
 static void go_start_callbacks(void);
 #endif
 
+#ifdef GO_HAS_EVENTS
+static void go_event_heap(void);
+#endif
+
 /* Marks what the program can still reach. False when the host does not know. */
 static bool go_mark_live(void) {
 #ifdef GO_ON_ZX
@@ -363,6 +367,9 @@ static void go_collect(void) {
   go_allocated = 0;
   int64_t more = go_heap_percent < 0 ? INT64_MAX : go_live / 100 * go_heap_percent;
   go_heap_limit = more > GO_HEAP_MINIMUM ? more : GO_HEAP_MINIMUM;
+#ifdef GO_HAS_EVENTS
+  go_event_heap();
+#endif
 #ifdef GO_HAS_CALLBACKS
   go_start_callbacks();
 #endif

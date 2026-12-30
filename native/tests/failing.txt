@@ -1,5 +1,3 @@
 fixedbugs/issue38093.go
 fixedbugs/issue56990.go
-fixedbugs/issue73748a.go
-fixedbugs/issue73748b.go
 recover4.go
