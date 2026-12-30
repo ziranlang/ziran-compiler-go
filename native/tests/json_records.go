@@ -27,6 +27,7 @@ type Options struct {
 }
 
 func main() {
+	checkGrowth()
 	checkASCII()
 	checkDynamic()
 	checkDecode()
@@ -210,4 +211,38 @@ func checkEscapes() {
 		err := json.Unmarshal([]byte(`[{"S":"ok\n`+broken+`"}]`), &rows)
 		fmt.Println(err, rows == nil)
 	}
+}
+
+// Cross each decimal digit boundary, grow during repeated quotes and exercise
+// the same operations inside lists. The interface call uses Go's general encoder.
+func checkGrowth() {
+	type row struct {
+		I       int64
+		U       uint64
+		N       int8
+		Numbers []int64
+		Labels  []string
+	}
+	shared := strings.Repeat("\x00\n<\\\"", 80)
+	var rows []row
+	for power := uint64(1); ; power *= 10 {
+		for _, n := range []uint64{power - 1, power, power + 1, ^power} {
+			rows = append(rows, row{int64(n), n, int8(n), []int64{0, -int64(n), -1 << 63, 1<<63 - 1}, nil})
+		}
+		if power > ^uint64(0)/10 {
+			break
+		}
+	}
+	rows[0].Labels = []string{shared, shared, shared[:20], shared[:20], "水", "水", "\xff"}
+	rows[1].Labels = []string{strings.Repeat("<", 4096), shared, shared}
+	got, err := json.Marshal(rows)
+	if err != nil {
+		panic(err)
+	}
+	var dynamic any = rows
+	want, err := json.Marshal(dynamic)
+	if err != nil || string(got) != string(want) {
+		panic("record growth")
+	}
+	fmt.Println(len(got))
 }

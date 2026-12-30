@@ -22,9 +22,11 @@ go build -o gonative .
   program can reach it.
 - `json.go` emits typed `encoding/json` calls for plain records with string,
   integer, boolean and simple slice fields. Encoding reserves space for the
-  minimum output size. The compiler derives ASCII escapes from Go's encoder.
+  minimum output size. Go's `internal/strconv` formats decimal digits directly
+  into the output. The compiler derives ASCII escapes from Go's encoder.
   Within one call, consecutive uses of the same immutable string storage and
-  length can reuse the quoted bytes. Go's `jsonwire` quotes non-ASCII strings.
+  length reuse the quoted bytes across buffer growth. Go's `jsonwire` quotes
+  non-ASCII strings.
   For a nil slice of records, `json.h` checks compact JSON with the exact
   field order before allocating the result.
   It validates UTF-8 and decodes short escapes and ASCII `\u` sequences

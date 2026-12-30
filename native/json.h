@@ -1,6 +1,6 @@
 /* Helpers for statically typed encoding/json calls. Keep structural bytes
  * together and use Go's escape table and number formatting. */
-static void go_json_append(GoBytes *b, const char *text, int64_t n) {
+static void go_json_reserve(GoBytes *b, int64_t n) {
   if (n > b->c - b->n) {
     int64_t room = b->c ? 2 * b->c : 128;
     if (room < b->n + n || room > 2147483647) {
@@ -12,6 +12,10 @@ static void go_json_append(GoBytes *b, const char *text, int64_t n) {
     b->p = p;
     b->c = room;
   }
+}
+
+static inline void go_json_append(GoBytes *b, const char *text, int64_t n) {
+  go_json_reserve(b, n);
   go_copy(b->p + b->n, text, n);
   b->n += n;
 }
@@ -25,10 +29,10 @@ typedef struct {
 } GoJSONQuote;
 
 static inline bool go_json_repeat(GoBytes *b, GoString value, GoJSONQuote previous) {
-  if (!previous.size || value.p != previous.value.p || value.n != previous.value.n ||
-      previous.size > b->c - b->n) {
+  if (!previous.size || value.p != previous.value.p || value.n != previous.value.n) {
     return false;
   }
+  go_json_reserve(b, previous.size);
   go_copy(b->p + b->n, b->p + previous.start, previous.size);
   b->n += previous.size;
   return true;
@@ -36,11 +40,19 @@ static inline bool go_json_repeat(GoBytes *b, GoString value, GoJSONQuote previo
 
 static bool go_json_ascii(GoBytes *b, GoString value, const char *escapes) {
   static const char hex[] = "0123456789abcdef";
-  // Only commit the length for a complete ASCII string. The Go encoder
-  // handles non-ASCII text and allocations when the remaining room is small.
+  // Near the end of the buffer measure the exact quoted length. Reserving
+  // six bytes for every byte can reject a string whose encoding still fits.
   int64_t room = b->c - b->n;
   if (room < 2 || value.n > (room - 2) / 6) {
-    return false;
+    int64_t size = value.n + 2;
+    for (int64_t i = 0; i < value.n; i++) {
+      uint8_t c = value.p[i];
+      if (c >= 128) {
+        return false;
+      }
+      size += escapes[c] == 'u' ? 5 : escapes[c] != 0;
+    }
+    go_json_reserve(b, size);
   }
   uint8_t *p = b->p + b->n;
   *p++ = '"';

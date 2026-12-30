@@ -195,34 +195,25 @@ func (g *gen) jsonCall(fn *types.Func, original string, t types.Type) string {
 			emit("  } else {")
 			put("false")
 			emit("  }")
-		} else {
-			textField := info&types.IsString != 0
-			if textField {
-				g.jsonASCII()
-				emit("  int64_t start = b.n;")
-				emit("  if (!go_json_repeat(&b, %s, previous) && !go_json_ascii(&b, %s, go_json_escapes)) {", value, value)
-			}
+		} else if info&types.IsString != 0 {
+			g.jsonASCII()
+			emit("  int64_t start = b.n;")
+			emit("  if (!go_json_repeat(&b, %s, previous) && !go_json_ascii(&b, %s, go_json_escapes)) {", value, value)
 			emit("  %s dst = {b.p,b.n,b.c};", bytes)
-			if textField {
-				quoteFn := g.function(wire.types.Scope().Lookup("AppendQuote").(*types.Func), nil)
-				flags := g.global(opts.types.Scope().Lookup("DefaultOptionsV1").(*types.Var))
-				emit("  %s text = {(uint8_t *)%s.p,%s.n,%s.n};", bytes, value, value, value)
-				emit("  %s quoted = %s(dst, text, &%s.Flags_0);", result, quoteFn, flags)
-				emit("  if (quoted.r1.t) return quoted;")
-				emit("  dst = quoted.r0;")
-			} else {
-				method := "AppendInt"
-				if info&types.IsUnsigned != 0 {
-					method = "AppendUint"
-				}
-				number := g.function(g.p.packages["strconv"].types.Scope().Lookup(method).(*types.Func), nil)
-				emit("  dst = %s(dst, %s, 10);", number, value)
+			quoteFn := g.function(wire.types.Scope().Lookup("AppendQuote").(*types.Func), nil)
+			flags := g.global(opts.types.Scope().Lookup("DefaultOptionsV1").(*types.Var))
+			emit("  %s text = {(uint8_t *)%s.p,%s.n,%s.n};", bytes, value, value, value)
+			emit("  %s quoted = %s(dst, text, &%s.Flags_0);", result, quoteFn, flags)
+			emit("  if (quoted.r1.t) return quoted;")
+			emit("  b = (GoBytes){quoted.r0.p,quoted.r0.n,quoted.r0.c};")
+			emit("  }")
+			emit("  previous = (GoJSONQuote){%s,start,b.n-start};", value)
+		} else {
+			negative := "false"
+			if info&types.IsUnsigned == 0 {
+				negative = value + " < 0"
 			}
-			emit("  b = (GoBytes){dst.p,dst.n,dst.c};")
-			if textField {
-				emit("  }")
-				emit("  previous = (GoJSONQuote){%s,start,b.n-start};", value)
-			}
+			emit("  %s(&b, (uint64_t)%s, %s);", g.jsonDecimal(bytes), value, negative)
 		}
 		if isList {
 			emit("  }")
@@ -239,6 +230,33 @@ func (g *gen) jsonCall(fn *types.Func, original string, t types.Type) string {
 	}
 	emit("  return (%s){(%s){b.p,b.n,b.c}, (GoAny){0}};\n}", result, bytes)
 	g.code.WriteString(out.String())
+	return name
+}
+
+// Use the same digit count and formatter as strconv.AppendUint, writing
+// directly into the record. Negate in unsigned arithmetic for MinInt64.
+func (g *gen) jsonDecimal(bytes string) string {
+	const name = "go_json_decimal"
+	if g.jsonCalls[name] != "" {
+		return name
+	}
+	g.jsonCalls[name] = name
+	scope := g.p.packages["internal/strconv"].types.Scope()
+	digits := g.function(scope.Lookup("numDigits").(*types.Func), nil)
+	format := g.function(scope.Lookup("formatBase10").(*types.Func), nil)
+	fmt.Fprintf(&g.code, `static void %s(GoBytes *b, uint64_t u, bool negative) {
+  if (negative) u = 0 - u;
+  int64_t n = u < 10 ? 1 : %s(u);
+  go_json_reserve(b, n + negative);
+  if (negative) b->p[b->n++] = '-';
+  if (n == 1) {
+    b->p[b->n++] = '0' + u;
+  } else {
+    %s((%s){b->p + b->n, n, n}, u);
+    b->n += n;
+  }
+}
+`, name, digits, format, bytes)
 	return name
 }
 
