@@ -14,6 +14,8 @@ GUEST_SOURCES = ()
 EXPORTS = ("go_language",)
 REQUIRES = ("typescript",)
 PORTABLE_REQUIRES = REQUIRES
+USES_TREE = True
+USES_JVM = False
 FIXTURES = (
     ("go-frontend", "tests/main.go", lambda p, o: "sum 16 -3 14\n"),
 )
