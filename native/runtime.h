@@ -2255,6 +2255,10 @@ typedef struct GoRoutine {
   GoFrame *frame, *called;
 #ifdef GO_SITE_COUNT
   GoTrace *trace;
+#ifdef GO_HAS_CONTENTION
+  int64_t blocked_at;
+  bool waiting_mutex;
+#endif
 #ifdef GO_HAS_EVENTS
   uint64_t event_seq;
   bool event_waiting, event_queued;
@@ -2393,7 +2397,16 @@ static int64_t gort_runtime_traceStack(uint8_t *buf, int64_t room, bool all) {
 #include "events.h"
 #endif
 
+#ifdef GO_HAS_CONTENTION
+#include "contention.h"
+#else
+#define go_block_start(mutex) ((void)0)
+#endif
+
 static void go_ready(GoRoutine *g) {
+#ifdef GO_HAS_CONTENTION
+  go_block_end(g);
+#endif
 #ifdef GO_HAS_EVENTS
   g->event_queued = true;
   if (go_events.active && g->event_waiting) {
@@ -3264,7 +3277,17 @@ static void gort_internal_poll_runtime_Semrelease(uint32_t *sema) {
 }
 
 #define gort_runtime_NumGoroutine() (go_alive - (go_callback_worker != NULL))
-#define gort_sync_park(key) go_park(key)
+
+static void gort_sync_park(void *key) {
+  go_block_start(false);
+  go_park(key);
+}
+
+static void gort_sync_parkMutex(void *key) {
+  go_block_start(true);
+  go_park(key);
+}
+
 #define gort_sync_wake(key, all) go_wake(key, all)
 
 /* Channels. */
@@ -3441,6 +3464,7 @@ static int go_select(GoCase *cases, int count, bool wait, bool *ok) {
     }
     go_queue_add(k->send ? &k->c->senders : &k->c->receivers, &waits[i]);
   }
+  go_block_start(false);
   go_yield();
   for (int i = 0; i < count; i++) {
     if (cases[i].c) {
@@ -3471,6 +3495,7 @@ static bool go_wait_one(GoChan *c, void *data, bool send) {
     go_copy(w->data, data, c->size);
   }
   go_queue_add(send ? &c->senders : &c->receivers, w);
+  go_block_start(false);
   go_yield();
   if (!send && data) {
     go_copy(data, w->data, c->size);

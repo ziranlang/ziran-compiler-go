@@ -53,3 +53,26 @@ func GoroutineProfile(p []StackRecord) (n int, ok bool) {
 	n = traceGoroutines(first, len(p))
 	return n, n <= len(p)
 }
+
+// BlockProfileRecord accumulates sampled wait time by stack. The scheduler
+// measures cycles with its nanosecond monotonic clock.
+type BlockProfileRecord struct {
+	Count, Cycles int64
+	StackRecord
+}
+
+func SetBlockProfileRate(rate int)
+func SetMutexProfileFraction(rate int) int
+func readContention(p *BlockProfileRecord, room int, mutex bool) int
+
+func contentionProfile(p []BlockProfileRecord, mutex bool) (int, bool) {
+	var first *BlockProfileRecord
+	if len(p) != 0 {
+		first = &p[0]
+	}
+	n := readContention(first, len(p), mutex)
+	return n, n <= len(p)
+}
+
+func BlockProfile(p []BlockProfileRecord) (int, bool) { return contentionProfile(p, false) }
+func MutexProfile(p []BlockProfileRecord) (int, bool) { return contentionProfile(p, true) }

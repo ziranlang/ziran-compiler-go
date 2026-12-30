@@ -11,6 +11,7 @@ type Locker interface {
 
 // park waits until wake is called with the same key.
 func park(key unsafe.Pointer)
+func parkMutex(key unsafe.Pointer)
 func wake(key unsafe.Pointer, all bool)
 
 func fatal(s string) { panic("fatal error: " + s) }
@@ -23,7 +24,7 @@ type Mutex struct {
 func (m *Mutex) Lock() {
 	for m.held {
 		m.waiting++
-		park(unsafe.Pointer(m))
+		parkMutex(unsafe.Pointer(m))
 		m.waiting--
 	}
 	m.held = true
@@ -56,7 +57,7 @@ type RWMutex struct {
 func (m *RWMutex) Lock() {
 	for m.held || m.readers > 0 {
 		m.waiting++
-		park(unsafe.Pointer(m))
+		parkMutex(unsafe.Pointer(m))
 		m.waiting--
 	}
 	m.held = true
@@ -83,7 +84,7 @@ func (m *RWMutex) Unlock() {
 func (m *RWMutex) RLock() {
 	for m.held {
 		m.waiting++
-		park(unsafe.Pointer(m))
+		parkMutex(unsafe.Pointer(m))
 		m.waiting--
 	}
 	m.readers++

@@ -255,7 +255,8 @@ func (p *program) check(path string) (*types.Package, error) {
 			file.Decls = slices.DeleteFunc(file.Decls, func(d ast.Decl) bool {
 				if fn, ok := d.(*ast.FuncDecl); ok {
 					switch fn.Name.Name {
-					case "lockProfiles", "runtime_expandFinalInlineFrame", "runtime_FrameSymbolName", "runtime_FrameStartLine", "readMapping", "pprof_goroutineProfileWithLabels", "writeHeapInternal":
+					case "lockProfiles", "runtime_expandFinalInlineFrame", "runtime_FrameSymbolName", "runtime_FrameStartLine", "readMapping", "pprof_goroutineProfileWithLabels", "writeHeapInternal",
+						"pprof_blockProfileInternal", "pprof_mutexProfileInternal", "pprof_cyclesPerSecond", "pprof_makeProfStack":
 						return true
 					}
 				}
@@ -354,7 +355,7 @@ func run() (err error) {
 		return err
 	}
 	text := string(header)
-	for _, name := range []string{"heap.h", "netpoll.h", "json.h", "profile.h", "events.h"} {
+	for _, name := range []string{"heap.h", "netpoll.h", "json.h", "profile.h", "events.h", "contention.h"} {
 		part, err := os.ReadFile(filepath.Join(*root, name))
 		if err != nil {
 			return err

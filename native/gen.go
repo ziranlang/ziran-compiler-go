@@ -250,7 +250,8 @@ func generate(p *program, main *pkg, header string, sources *sourceMap, callback
 	for _, name := range []string{"userLog", "userTaskCreate", "userTaskEnd", "userRegion", "runtime_traceAdvance", "runtime_traceClockNow", "runtime_traceClockUnitsPerSecond"} {
 		events = events || reached("runtime/trace", name)
 	}
-	trace := events || used("tracePCs") || used("traceInfo") || used("traceStack") || used("readProfile") ||
+	contention := used("SetBlockProfileRate") || used("SetMutexProfileFraction") || used("readContention")
+	trace := events || contention || used("tracePCs") || used("traceInfo") || used("traceStack") || used("readProfile") ||
 		used("traceGoroutines") || reached("runtime/pprof", "traceGoroutines") || reached("runtime/pprof", "pcLimit") ||
 		reached("runtime/pprof", "runtime_setProfLabel") || reached("runtime/pprof", "runtime_getProfLabel")
 	needsFaults := reached("runtime/debug", "SetPanicOnFault")
@@ -265,6 +266,9 @@ func generate(p *program, main *pkg, header string, sources *sourceMap, callback
 	}
 	if sources != nil {
 		header = fmt.Sprintf("#define GO_SITE_COUNT %d\n", len(sources.sites)) + header
+	}
+	if contention {
+		header = "#define GO_HAS_CONTENTION 1\n" + header
 	}
 	if events {
 		header = "#define GO_HAS_EVENTS 1\n" + header

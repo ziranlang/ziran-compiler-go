@@ -19,6 +19,8 @@ func lockProfiles() {
 			"goroutine": goroutineProfile,
 			"heap":      heapProfile,
 			"allocs":    allocsProfile,
+			"block":     blockProfile,
+			"mutex":     mutexProfile,
 		}
 	}
 }
@@ -104,4 +106,24 @@ func writeHeapInternal(w io.Writer, debug int, defaultSampleType string) error {
 	}
 	fmt.Fprintf(out, "\n# runtime.MemStats\n# Alloc = %d\n# TotalAlloc = %d\n# Sys = %d\n# NumGC = %d\n", stats.Alloc, stats.TotalAlloc, stats.Sys, stats.NumGC)
 	return out.Flush()
+}
+
+func pprof_cyclesPerSecond() int64   { return 1e9 }
+func pprof_makeProfStack() []uintptr { return make([]uintptr, len(runtime.StackRecord{}.Stack0)) }
+func pprof_blockProfileInternal(p []profilerecord.BlockProfileRecord) (int, bool) {
+	return contention(p, runtime.BlockProfile)
+}
+func pprof_mutexProfileInternal(p []profilerecord.BlockProfileRecord) (int, bool) {
+	return contention(p, runtime.MutexProfile)
+}
+func contention(p []profilerecord.BlockProfileRecord, read func([]runtime.BlockProfileRecord) (int, bool)) (int, bool) {
+	records := make([]runtime.BlockProfileRecord, len(p))
+	n, ok := read(records)
+	if ok {
+		for i := range records[:n] {
+			r := &records[i]
+			p[i] = profilerecord.BlockProfileRecord{Count: r.Count, Cycles: r.Cycles, Stack: r.Stack()}
+		}
+	}
+	return n, ok
 }
