@@ -241,7 +241,7 @@ static void go_event_begin(void) {
   GO_EVENT(GO_EV_PROC_STATUS, 0, 1);
   for (GoRoutine *g = go_youngest; g; g = g->older) {
     g->event_seq = 0;
-    g->event_waiting = g != go_current && !g->event_queued;
+    g->event_waiting = g != go_current && !g->queued;
     GO_EVENT(GO_EV_STATUS, g->id, g == go_current ? 1 : UINT64_MAX,
              g == go_current    ? 2
              : g->event_waiting ? 4

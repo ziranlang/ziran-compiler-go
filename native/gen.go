@@ -251,7 +251,8 @@ func generate(p *program, main *pkg, header string, sources *sourceMap, callback
 		events = events || reached("runtime/trace", name)
 	}
 	contention := used("SetBlockProfileRate") || used("SetMutexProfileFraction") || used("readContention")
-	trace := events || contention || used("tracePCs") || used("traceInfo") || used("traceStack") || used("readProfile") ||
+	traceback := reached("runtime/debug", "SetTraceback")
+	trace := events || contention || traceback || used("tracePCs") || used("traceInfo") || used("traceStack") || used("readProfile") ||
 		used("traceGoroutines") || reached("runtime/pprof", "traceGoroutines") || reached("runtime/pprof", "pcLimit") ||
 		reached("runtime/pprof", "runtime_setProfLabel") || reached("runtime/pprof", "runtime_getProfLabel")
 	needsFaults := reached("runtime/debug", "SetPanicOnFault")
@@ -266,6 +267,9 @@ func generate(p *program, main *pkg, header string, sources *sourceMap, callback
 	}
 	if sources != nil {
 		header = fmt.Sprintf("#define GO_SITE_COUNT %d\n", len(sources.sites)) + header
+	}
+	if traceback {
+		header = "#define GO_HAS_TRACEBACK 1\n" + header
 	}
 	if contention {
 		header = "#define GO_HAS_CONTENTION 1\n" + header

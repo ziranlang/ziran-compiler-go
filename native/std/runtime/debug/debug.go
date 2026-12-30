@@ -34,3 +34,7 @@ func PrintStack() { print(string(Stack())) }
 // SetPanicOnFault controls whether unexpected memory faults cause a panic
 // in this goroutine. It returns the previous setting.
 func SetPanicOnFault(enabled bool) bool
+
+// SetTraceback selects the stack detail printed for an unrecovered panic.
+// The initial GOTRACEBACK setting is a lower bound.
+func SetTraceback(level string)

@@ -318,6 +318,10 @@ static inline void go_run_deferred(GoFrame *f) {
   go_frame = f->outer;
 }
 
+#ifdef GO_HAS_TRACEBACK
+static void go_panic_traceback(void);
+#endif
+
 static _Noreturn void go_panic(GoAny value) {
 #ifdef GO_SITE_COUNT
   GoTrace panic_site = {go_top, 2};
@@ -343,7 +347,11 @@ static _Noreturn void go_panic(GoAny value) {
   go_flush();
   fputs("panic: ", stderr);
   go_trace_value(value);
+#ifdef GO_HAS_TRACEBACK
+  go_panic_traceback();
+#else
   fputs("\n\ngoroutine 1 [running]:\n", stderr);
+#endif
   exit(2);
 }
 
@@ -2255,13 +2263,14 @@ typedef struct GoRoutine {
   GoFrame *frame, *called;
 #ifdef GO_SITE_COUNT
   GoTrace *trace;
+  bool queued;
 #ifdef GO_HAS_CONTENTION
   int64_t blocked_at;
   bool waiting_mutex;
 #endif
 #ifdef GO_HAS_EVENTS
   uint64_t event_seq;
-  bool event_waiting, event_queued;
+  bool event_waiting;
 #endif
   void *labels;
   int64_t id;
@@ -2356,7 +2365,11 @@ static void go_stack_text(uint8_t *buf, int64_t room, int64_t *n, const char *s)
     len = room - *n;
   }
   if (len) {
-    memcpy(buf + *n, s, len);
+    if (buf) {
+      memcpy(buf + *n, s, len);
+    } else {
+      fwrite(s, 1, (size_t)len, stderr);
+    }
     *n += len;
   }
 }
@@ -2369,9 +2382,9 @@ static int64_t gort_runtime_traceStack(uint8_t *buf, int64_t room, bool all) {
     bool running = g == go_current;
     snprintf(number, sizeof number, "%sgoroutine %lld [%s]:\n", n ? "\n" : "",
              (long long)g->id,
-             running  ? "running"
-             : g->key ? "waiting"
-                      : "runnable");
+             running     ? "running"
+             : g->queued ? "runnable"
+                         : "waiting");
     go_stack_text(buf, room, &n, number);
     for (GoTrace *t = running ? go_top->outer : g->trace; t && n < room; t = t->outer) {
       const GoSite *site = &go_sites[t->pc >> 1];
@@ -2393,6 +2406,53 @@ static int64_t gort_runtime_traceStack(uint8_t *buf, int64_t room, bool all) {
 }
 #endif
 
+#ifdef GO_HAS_TRACEBACK
+enum { GO_TRACE_SINGLE = 1, GO_TRACE_ALL, GO_TRACE_SYSTEM, GO_TRACE_CRASH };
+
+static int go_trace_minimum, go_trace_level;
+
+static int go_trace_detail(GoString level) {
+  if (!level.n || !go_compare(level, GO_TEXT("single", 6))) {
+    return GO_TRACE_SINGLE;
+  }
+  if (!go_compare(level, GO_TEXT("all", 3))) {
+    return GO_TRACE_ALL;
+  }
+  if (!go_compare(level, GO_TEXT("system", 6))) {
+    return GO_TRACE_SYSTEM;
+  }
+  if (!go_compare(level, GO_TEXT("crash", 5))) {
+    return GO_TRACE_CRASH;
+  }
+  int value = 0;
+  for (int64_t i = 0; i < level.n; i++) {
+    if (level.p[i] < '0' || level.p[i] > '9') {
+      return 0;
+    }
+    if (value < 2) {
+      value = value * 10 + level.p[i] - '0';
+    }
+  }
+  return value > 1 ? GO_TRACE_SYSTEM : value ? GO_TRACE_ALL : 0;
+}
+
+static void gort_runtime_debug_SetTraceback(GoString level) {
+  int detail = go_trace_detail(level);
+  go_trace_level = detail < go_trace_minimum ? go_trace_minimum : detail;
+}
+
+static void go_panic_traceback(void) {
+  fputs("\n", stderr);
+  if (go_trace_level) {
+    fputs("\n", stderr);
+    gort_runtime_traceStack(NULL, INT64_MAX, go_trace_level >= GO_TRACE_ALL);
+  }
+  if (go_trace_level == GO_TRACE_CRASH) {
+    abort();
+  }
+}
+#endif
+
 #ifdef GO_HAS_EVENTS
 #include "events.h"
 #endif
@@ -2407,8 +2467,10 @@ static void go_ready(GoRoutine *g) {
 #ifdef GO_HAS_CONTENTION
   go_block_end(g);
 #endif
+#ifdef GO_SITE_COUNT
+  g->queued = true;
+#endif
 #ifdef GO_HAS_EVENTS
-  g->event_queued = true;
   if (go_events.active && g->event_waiting) {
     g->event_waiting = false;
     GO_EVENT(GO_EV_UNBLOCK, g->id, ++g->event_seq, go_event_stack());
@@ -2918,6 +2980,11 @@ static bool gort_os_signal_signal_ignored(uint32_t n) {
 #include "netpoll.h"
 
 static void go_schedule(GoFunc *start) {
+#ifdef GO_HAS_TRACEBACK
+  const char *setting = getenv("GOTRACEBACK");
+  go_trace_minimum = go_trace_level =
+      setting ? go_trace_detail(GO_TEXT(setting, strlen(setting))) : GO_TRACE_SINGLE;
+#endif
 #ifndef GO_ON_ZX
   go_scheduler_top = (uintptr_t)__builtin_frame_address(0);
 #endif
@@ -2969,9 +3036,9 @@ static void go_schedule(GoFunc *start) {
     go_called = g->called;
 #ifdef GO_SITE_COUNT
     go_top = g->trace;
+    g->queued = false;
 #endif
 #ifdef GO_HAS_EVENTS
-    g->event_queued = false;
     if (go_events.active) {
       GO_EVENT(GO_EV_START, g->id, ++g->event_seq);
     }
@@ -2988,8 +3055,8 @@ static void go_schedule(GoFunc *start) {
       if (g->done) {
         go_event_record(GO_EV_DESTROY, NULL, 0);
       } else {
-        g->event_waiting = !g->event_queued;
-        GO_EVENT(g->event_queued ? GO_EV_STOP : GO_EV_BLOCK, 0, go_event_stack());
+        g->event_waiting = !g->queued;
+        GO_EVENT(g->queued ? GO_EV_STOP : GO_EV_BLOCK, 0, go_event_stack());
       }
     }
 #endif

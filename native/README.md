@@ -69,9 +69,17 @@ objects queued for finalization. Pointer-free allocations smaller than eight
 bytes can share a 16-byte block. Programs that never read a heap profile omit
 the sampling hooks and tables.
 `runtime.GoroutineProfile` and `runtime/pprof` capture goroutine stacks and
-inherited labels. The `goroutine`, `heap`, `allocs` and custom profiles
-support text and compressed protobuf output. The portable scheduler does
-not yet provide CPU, thread creation, leak, mutex or blocking profiles.
+inherited labels. The `goroutine`, `heap`, `allocs`, `block`, `mutex` and
+custom profiles support text and compressed protobuf output. Blocking time
+ends when the waiter becomes runnable. Mutex profiles attribute that wait to
+the unlocking goroutine. CPU, thread creation and leak profiles remain open.
+
+`runtime/trace` emits Go 1.26 execution traces with scheduling transitions,
+heap metrics, tasks, regions and log entries. The comparison suite reads them
+with `go tool trace`. `debug.SetTraceback` selects stack output for unhandled
+panics. `debug.SetPanicOnFault` enables recovery from synchronous memory
+faults in the calling goroutine, including access to protected mapped pages.
+
 On collecting hosts, `runtime.SetFinalizer` queues unreachable objects for
 serial processing on a separate goroutine. `runtime.AddCleanup` callbacks can
 be stopped before they are queued. Conservative scanning may keep an object
