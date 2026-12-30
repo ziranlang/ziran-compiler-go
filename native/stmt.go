@@ -195,7 +195,7 @@ func (f *fn) declare(v *ast.ValueSpec) {
 			if object := f.info.Defs[name]; object != nil {
 				value = f.convert(value, f.t(v.Values[i]), subst(object.Type(), f.with))
 				if len(v.Names) > 1 {
-					value = f.tmp(subst(object.Type(), f.with), value)
+					value = f.snapshot(subst(object.Type(), f.with), value)
 				}
 			}
 			values = append(values, value)
@@ -239,6 +239,15 @@ func (f *fn) store(e ast.Expr, value string, from types.Type, define bool) {
 		value = f.assignmentValue(f.t(e), value)
 	}
 	f.line("%s = %s;", f.place(e), value)
+}
+
+// A simultaneous assignment must read each operand before any store.
+// A compiler temporary already holds that value privately.
+func (f *fn) snapshot(t types.Type, value string) string {
+	if strings.HasPrefix(value, "t_") && simple(value) {
+		return value
+	}
+	return f.tmp(t, value)
 }
 
 // C aggregate assignment requires disjoint or identical storage. A Go
@@ -395,7 +404,7 @@ func (f *fn) assign(s *ast.AssignStmt) {
 			} else if b, ok := to.(*types.Basic); ok && b.Kind() == types.UntypedNil {
 				continue
 			}
-			values[i] = f.tmp(to, f.convert(f.expr(e), f.t(e), to))
+			values[i] = f.snapshot(to, f.convert(f.expr(e), f.t(e), to))
 		}
 		for i, e := range s.Lhs {
 			if values[i] == "" {
@@ -579,7 +588,7 @@ func (f *fn) finish(values []string, bare bool) {
 			}
 			if strings.Join(stores, "") != "" {
 				for i := range values {
-					values[i] = f.tmp(results.At(i).Type(), values[i])
+					values[i] = f.snapshot(results.At(i).Type(), values[i])
 				}
 				for i, to := range stores {
 					if to != "" {
@@ -594,7 +603,7 @@ func (f *fn) finish(values []string, bare bool) {
 	if !bare {
 		for i := range values {
 			if len(values) > 1 {
-				values[i] = f.tmp(results.At(i).Type(), values[i])
+				values[i] = f.snapshot(results.At(i).Type(), values[i])
 			}
 		}
 		for i := range values {
