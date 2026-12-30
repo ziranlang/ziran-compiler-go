@@ -115,6 +115,8 @@ func socketFunction(fn *ast.FuncDecl) bool {
 	case "CmsgLen", "CmsgSpace", "cmsgAlignOf", "ParseSocketControlMessage", "socketControlMessageHeaderAndData",
 		"UnixRights", "ParseUnixRights", "UnixCredentials", "ParseUnixCredentials",
 		"Sendmsg", "SendmsgN", "sendmsgN", "Recvmsg", "recvmsgRaw",
+		"recvfromInet4", "recvfromInet6", "recvmsgInet4", "recvmsgInet6",
+		"sendtoInet4", "sendtoInet6", "sendmsgNInet4", "sendmsgNInet6",
 		"Bind", "Connect", "Recvfrom", "Sendto", "Getpeername", "Getsockname", "Accept", "Accept4", "anyToSockaddr":
 		return true
 	}

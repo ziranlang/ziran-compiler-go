@@ -62,7 +62,9 @@ name or index. The `syscall` package supports
 Unix socket pairs, abstract listeners and datagrams, including nonblocking accept,
 address queries, reads, writes, options and half-close. The `net` tests exercise
 Unix streams, listener deadlines, `ReadMsgUnix`, `WriteMsgUnix` and numeric
-address resolution. Direct `Syscall6` calls
+address resolution. `net.FileConn`, `net.FileListener` and `net.FilePacketConn`
+duplicate Unix socket descriptors. Closing the original file leaves the new
+connection or listener usable. Direct `Syscall6` calls
 with constant `SYS_RECVMMSG` and `SYS_SENDMMSG` support scatter/gather batches.
 On ZX, single messages can carry `SCM_RIGHTS` for files and pipes. Socket and
 epoll descriptors cannot be passed. Go can encode and parse `Ucred` values,

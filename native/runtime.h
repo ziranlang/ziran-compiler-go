@@ -1989,6 +1989,7 @@ done:
 #ifndef GO_ON_ZX
 /* The Linux host declaration is gated by _GNU_SOURCE in unistd.h. */
 extern int pipe2(int pair[2], int flags);
+extern int dup3(int, int, int);
 #endif
 
 static void gort_internal_syscall_unix_fcntl(int32_t fd, int32_t op, int32_t arg,
@@ -1999,6 +2000,9 @@ static void gort_internal_syscall_unix_fcntl(int32_t fd, int32_t op, int32_t arg
 }
 
 #define gort_syscall_fcntl gort_internal_syscall_unix_fcntl
+#define gort_syscall_dup2(fd, dest) go_or_error(dup2((int)(fd), (int)(dest)))
+#define gort_syscall_dup3(fd, dest, flags)                                             \
+  go_or_error(dup3((int)(fd), (int)(dest), (int)(flags)))
 
 static int64_t gort_syscall_pipe2(int32_t *first, int32_t *second, int64_t flags) {
   int pair[2];

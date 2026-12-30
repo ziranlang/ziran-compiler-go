@@ -1,5 +1,9 @@
 package syscall
 
+import "sync"
+
+var ForkLock sync.RWMutex
+
 func Getpagesize() int
 func setenv(key, value string) int
 func unsetenv(key string) int
@@ -87,13 +91,41 @@ func (w WaitStatus) Continued() bool { return w == 65535 }
 
 // Descriptor operations use the command numbers of the C99 implementation.
 const (
-	F_GETFL      = 3
-	F_SETFL      = 4
-	F_SETPIPE_SZ = 1031
-	F_GETPIPE_SZ = 1032
+	F_DUPFD         = 0
+	F_GETFD         = 1
+	F_SETFD         = 2
+	FD_CLOEXEC      = 1
+	F_DUPFD_CLOEXEC = 1030
+	F_GETFL         = 3
+	F_SETFL         = 4
+	F_SETPIPE_SZ    = 1031
+	F_GETPIPE_SZ    = 1032
 )
 
 func fcntl(fd, op, arg int32) (int32, int32)
+
+func Dup(fd int) (int, error) {
+	n, errno := fcntl(int32(fd), F_DUPFD, 0)
+	if errno != 0 {
+		return -1, Errno(errno)
+	}
+	return int(n), nil
+}
+
+func dup2(oldfd, newfd int) int
+func dup3(oldfd, newfd, flags int) int
+
+func Dup2(oldfd, newfd int) error {
+	_, err := check(dup2(oldfd, newfd))
+	return err
+}
+
+func Dup3(oldfd, newfd, flags int) error {
+	_, err := check(dup3(oldfd, newfd, flags))
+	return err
+}
+
+func CloseOnExec(fd int) { fcntl(int32(fd), F_SETFD, FD_CLOEXEC) }
 
 func SetNonblock(fd int, nonblocking bool) error {
 	flags, errno := fcntl(int32(fd), F_GETFL, 0)

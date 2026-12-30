@@ -171,7 +171,7 @@ func (i importer) Import(path string) (*types.Package, error) {
 // std/os. Keep the toolchain's portable operations and the entire dirFS type.
 var osFunctions = map[string][]string{
 	"file.go":       {"NewFile", "UserCacheDir", "UserConfigDir", "UserHomeDir", "DirFS"},
-	"file_unix.go":  {"newFileFromNewFile", "newFile", "Truncate", "fixLongPath"},
+	"file_unix.go":  {"newFileFromNewFile", "newFile", "net_newUnixFile", "Truncate", "fixLongPath"},
 	"file_posix.go": {"Chown", "Lchown", "Chtimes", "chtimesUtimes"},
 	"proc.go":       {"Getuid", "Geteuid", "Getgid", "Getegid", "Getgroups"},
 	"env.go":        {"Expand", "ExpandEnv", "isShellSpecialVar", "isAlphaNum", "getShellName"},
