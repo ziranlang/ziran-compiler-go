@@ -9,7 +9,7 @@ enum {
   TEXT = 32,
   UTF = 64,
   BYTES = 128,
-  MATH = 256,
+  HEX = 256 | BYTES | ERRORS,
   STREAMS = 1024 | BYTES | ERRORS,
   PIPE = 2048,
   CONVERT = 4096 | BYTES | ERRORS,
@@ -47,6 +47,7 @@ typedef struct {
 #include "stdio_helpers.h"
 #include "log_helpers.h"
 #include "json_helpers.h"
+#include "hex_helpers.h"
 #include "os_helpers.h"
 #include "file_helpers.h"
 #include "profile_helpers.h"
@@ -83,6 +84,7 @@ static const LibraryFunction library[] = {
 #include "stdio_calls.h"
 #include "log_calls.h"
 #include "json_calls.h"
+#include "hex_calls.h"
 #include "os_calls.h"
 #include "runtime_calls.h"
 #include "text_calls.h"
@@ -177,19 +179,19 @@ static const LibraryFunction library[] = {
     {"fmt", "Sprint", -1, PRINTING, "return $sprint(a,false);"},
     {"fmt", "Sprintln", -1, PRINTING, "return $sprint(a,true)+'\\n';"},
     {"fmt", "Sprintf", -1, PRINTING, "return $sprintf(a,[]);"},
-    {"math", "Round", 1, MATH, "return a<0?-Math.round(-a):Math.round(a);"},
-    {"math", "RoundToEven", 1, MATH,
+    {"math", "Round", 1, 0, "return a<0?-Math.round(-a):Math.round(a);"},
+    {"math", "RoundToEven", 1, 0,
      "const f=Math.floor(a);return a-f===0.5?(f%2===0?f:f+1):Math.round(a);"},
-    {"math", "Mod", 2, MATH, "return a%b;"},
-    {"math", "Dim", 2, MATH, "return Math.max(a-b,0);"},
-    {"math", "Exp2", 1, MATH, "return Math.pow(2,a);"},
-    {"math", "Pow10", 1, MATH, "return Math.pow(10,a);"},
-    {"math", "Inf", 1, MATH, "return a<0?-Infinity:Infinity;"},
-    {"math", "NaN", 0, MATH, "return NaN;"},
-    {"math", "IsNaN", 1, MATH, "return a!==a;"},
-    {"math", "IsInf", 2, MATH, "return (b>=0&&a===Infinity)||(b<=0&&a===-Infinity);"},
-    {"math", "Signbit", 1, MATH, "return a<0||(a===0&&1/a<0);"},
-    {"math", "Copysign", 2, MATH,
+    {"math", "Mod", 2, 0, "return a%b;"},
+    {"math", "Dim", 2, 0, "return Math.max(a-b,0);"},
+    {"math", "Exp2", 1, 0, "return Math.pow(2,a);"},
+    {"math", "Pow10", 1, 0, "return Math.pow(10,a);"},
+    {"math", "Inf", 1, 0, "return a<0?-Infinity:Infinity;"},
+    {"math", "NaN", 0, 0, "return NaN;"},
+    {"math", "IsNaN", 1, 0, "return a!==a;"},
+    {"math", "IsInf", 2, 0, "return (b>=0&&a===Infinity)||(b<=0&&a===-Infinity);"},
+    {"math", "Signbit", 1, 0, "return a<0||(a===0&&1/a<0);"},
+    {"math", "Copysign", 2, 0,
      "return (b<0||(b===0&&1/b<0))?-Math.abs(a):Math.abs(a);"},
 };
 #define LIB_COUNT (sizeof library / sizeof library[0])
@@ -252,6 +254,7 @@ static void library_imports(Parser *p, Text root) {
                  {CLOCK, "civil", "time/instants.c"},
                  {STDIO, "stdio", "process/streams.c"},
                  {JSON_IO, "json", "json/reader.c"},
+                 {HEX, "hex", "bytes/bytes.c"},
                  {RUNTIME, "inspect", "process/inspection.c"},
                  {OS_INFO, "system", "process/system.c"},
                  {SPECIAL, "math", "math/special.c"}};
@@ -280,6 +283,9 @@ static void library_helpers(Parser *p) {
   if (p->libraries & JSON_OPTIONS) {
     emit(p, "function $jsonGet(opts:any,set:any):any{const mask=set(true).mask;return "
             "[(opts.bits&mask)!==0,(opts.mask&mask)!==0];}");
+  }
+  if ((p->libraries & HEX) == HEX) {
+    hex_helpers(p);
   }
   if ((p->libraries & JSON_IO) == JSON_IO) {
     json_helpers(p);

@@ -31,7 +31,7 @@ static void imports(Parser *p) {
       Text path = source_text(p->src->arena, s + 1, strlen(s) - 2);
       if (!word(path, "fmt strings strconv math sort slices cmp path path/filepath "
                       "errors unicode unicode/utf8 bytes io sync context time log os "
-                      "encoding/json encoding/json/v2 io/fs runtime")) {
+                      "encoding/hex encoding/json encoding/json/v2 io/fs runtime")) {
         fail(p, format(p, "unsupported package %s", path));
       }
       pop(p);
@@ -101,6 +101,11 @@ static Text library_call(Parser *p, GoImport *i) {
   need(p, ".");
   Text member = name(p);
   i->used = 1;
+  if (same(i->path, "encoding/hex") && same(member, "ErrLength")) {
+    p->libraries |= HEX;
+    p->collections = 1;
+    return "$hexLength";
+  }
   if (same(i->path, "encoding/json/v2") && same(member, "GetOption")) {
     if (take(p, "[")) {
       need(p, "bool");

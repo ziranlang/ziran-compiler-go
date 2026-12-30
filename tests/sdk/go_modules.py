@@ -8,6 +8,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[6]
 PROGRAMS = ROOT / 'tests/coverage/go-stdlib/programs'
 PROBES = {
+    'hex': 'bytes/bytes.c',
     'json': 'json/reader.c',
     'time': 'time/instants.c',
     'timers': 'time/clock.c',
