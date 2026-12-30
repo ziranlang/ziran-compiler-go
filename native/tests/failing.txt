@@ -4,7 +4,6 @@ finprofiled.go
 fixedbugs/bug347.go
 fixedbugs/bug348.go
 fixedbugs/bug352.go
-fixedbugs/bug369.go
 fixedbugs/bug514.go
 fixedbugs/issue14646.go
 fixedbugs/issue15002.go
@@ -58,11 +57,9 @@ fixedbugs/issue79762.go
 fixedbugs/issue79874.go
 fixedbugs/issue8606b.go
 fixedbugs/issue9321.go
-fixedbugs/issue9355.go
 heapsampling.go
 init1.go
 inline_literal.go
-linkobj.go
 mallocfin.go
 maplinear.go
 nilptr.go
@@ -73,5 +70,4 @@ stackobj.go
 tinyfin.go
 typeparam/chans.go
 typeparam/nested.go
-winbatch.go
 zerosize.go
