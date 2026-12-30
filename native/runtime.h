@@ -829,6 +829,36 @@ static bool go_comparable(const GoType *t) {
   return true;
 }
 
+/* When a lookup or deletion cannot probe any slots, Go still validates the
+ * dynamic parts of the key. Skip hashing strings and other static data. */
+static void go_check_key(const GoType *t, const void *key) {
+  switch (t->kind) {
+  case GO_INTERFACE: {
+    const GoAny *v = key;
+    if (v->t && v->t->kind >= GO_STRUCT) {
+      if (!go_comparable(v->t)) {
+        go_type_failed("hash of unhashable type: %s%s%s", v->t);
+      }
+      go_check_key(v->t, v->data);
+    }
+    break;
+  }
+  case GO_STRUCT:
+    for (int64_t i = 0; i < t->count; i++) {
+      const GoField *field = &t->fields[i];
+      if (!go_same_text(field->name, GO_TEXT("_", 1))) {
+        go_check_key(field->type, (const char *)key + field->offset);
+      }
+    }
+    break;
+  case GO_ARRAY:
+    for (int64_t i = 0; i < t->length; i++) {
+      go_check_key(t->elem, (const char *)key + i * t->elem->size);
+    }
+    break;
+  }
+}
+
 static uint64_t go_hash(const GoType *t, const void *p) {
   uint64_t h = 0;
   switch (t->kind) {

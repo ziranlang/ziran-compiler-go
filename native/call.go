@@ -500,6 +500,7 @@ func (f *fn) builtin(e *ast.CallExpr, fun ast.Expr) string {
 			m = f.tmp(u, m)
 		}
 		key := f.tmp(u.Key(), f.convert(arg(1), f.t(e.Args[1]), u.Key()))
+		f.checkEmptyKey(m, key, u.Key())
 		return fmt.Sprintf("go_map_delete(%s, &%s)", m, key)
 	case "clear":
 		if _, ok := under(f.t(e.Args[0])).(*types.Map); ok {

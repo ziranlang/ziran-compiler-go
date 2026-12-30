@@ -363,6 +363,13 @@ func (g *gen) wrapper(t types.Type, chosen *types.Selection) string {
 	if !g.canRecover(chosen.Obj().(*types.Func)) {
 		f.line("go_called = 0;")
 	}
+	// A nil *T can satisfy an interface via T's value method. Report the
+	// implicit wrapper dereference separately from a nil receiver in Go code.
+	method := chosen.Obj().(*types.Func)
+	if recv, ok := pointee(t).(*types.Named); ok && len(chosen.Index()) == 1 && pointee(method.Signature().Recv().Type()) == nil {
+		msg := "value method " + functionName(method) + " called using nil *" + recv.Obj().Name() + " pointer"
+		f.line("if (!data) go_panic_text(%s);", quote(msg))
+	}
 	call := f.callMethod(token.NoPos, receiver, t, chosen, nil, args)
 	if sig.Results().Len() > 0 {
 		call = "return " + call

@@ -61,29 +61,7 @@ func (f *fn) stmt(s ast.Stmt) {
 	case *ast.ReturnStmt:
 		f.returns(s)
 	case *ast.IfStmt:
-		f.line("{")
-		if s.Init != nil {
-			f.stmt(s.Init)
-		}
-		// Do not lower platform-specific calls in a branch Go proves dead.
-		// The initializer still runs, and its declarations stay block-scoped.
-		if v := f.info.Types[s.Cond].Value; v != nil && v.Kind() == constant.Bool {
-			if constant.BoolVal(v) {
-				f.braces(s.Body.List)
-			} else if s.Else != nil {
-				f.stmt(s.Else)
-			}
-			f.line("}")
-			return
-		}
-		f.line("if (%s) {", f.expr(s.Cond))
-		f.block(s.Body.List)
-		if s.Else != nil {
-			f.line("} else {")
-			f.stmt(s.Else)
-		}
-		f.line("}")
-		f.line("}")
+		f.conditional(s)
 	case *ast.ForStmt:
 		f.loop(s, label)
 	case *ast.RangeStmt:
@@ -123,6 +101,54 @@ func (f *fn) stmt(s ast.Stmt) {
 	default:
 		unsupported(s.Pos(), "%T is not supported yet", s)
 	}
+}
+
+// Keep a chain of else-if clauses at a single C nesting depth. Initializers
+// have unique C names and stay available to subsequent conditions.
+func (f *fn) conditional(s *ast.IfStmt) {
+	f.line("{")
+	done := ""
+	for {
+		if s.Init != nil {
+			f.stmt(s.Init)
+		}
+		f.traceAt(s.Cond.Pos())
+		next, chain := s.Else.(*ast.IfStmt)
+		// Avoid lowering platform-specific calls in a branch Go proves dead.
+		if v := f.info.Types[s.Cond].Value; v != nil && v.Kind() == constant.Bool {
+			if constant.BoolVal(v) {
+				f.braces(s.Body.List)
+				break
+			}
+			if !chain {
+				if s.Else != nil {
+					f.stmt(s.Else)
+				}
+				break
+			}
+		} else {
+			f.line("if (%s) {", f.expr(s.Cond))
+			f.block(s.Body.List)
+			if chain {
+				if done == "" {
+					done = f.next("endif")
+				}
+				f.line("goto %s;", done)
+			} else if s.Else != nil {
+				f.line("} else {")
+				f.stmt(s.Else)
+			}
+			f.line("}")
+			if !chain {
+				break
+			}
+		}
+		s = next
+	}
+	if done != "" {
+		f.line("%s:;", done)
+	}
+	f.line("}")
 }
 
 func (f *fn) declare(v *ast.ValueSpec) {
@@ -183,7 +209,22 @@ func (f *fn) store(e ast.Expr, value string, from types.Type, define bool) {
 		f.storeMap(m, value)
 		return
 	}
+	if !ok {
+		value = f.assignmentValue(f.t(e), value)
+	}
 	f.line("%s = %s;", f.place(e), value)
+}
+
+// C aggregate assignment requires disjoint or identical storage. A Go
+// pointer conversion can instead produce partially overlapping operands.
+func (f *fn) assignmentValue(t types.Type, value string) string {
+	switch under(t).(type) {
+	case *types.Array, *types.Struct:
+		if !simple(value) {
+			return f.tmp(t, value)
+		}
+	}
+	return value
 }
 
 type mapTarget struct {
@@ -222,7 +263,35 @@ func (f *fn) mapIndex(e ast.Expr, readOnly bool) *mapTarget {
 	}
 	m := f.tmp(f.t(x.X), f.expr(x.X))
 	key := f.textOperand(x.Index, readOnly && isString(t.Key()))
-	return &mapTarget{m, f.tmp(t.Key(), f.convert(key, f.t(x.Index), t.Key())), t}
+	held := f.tmp(t.Key(), f.convert(key, f.t(x.Index), t.Key()))
+	if readOnly {
+		f.checkEmptyKey(m, held, t.Key())
+	}
+	return &mapTarget{m, held, t}
+}
+
+// An empty or nil map skips its hash probe. Interface values inside the
+// key must still be hashable, even when no entry could be found.
+func (f *fn) checkEmptyKey(m, key string, t types.Type) {
+	if dynamicKey(t) {
+		f.line("if (!go_map_len(%s)) go_check_key(%s, &%s);", m, f.g.descriptor(t), key)
+	}
+}
+func dynamicKey(t types.Type) bool {
+	switch u := under(t).(type) {
+	case *types.Interface:
+		return true
+	case *types.Array:
+		return u.Len() != 0 && dynamicKey(u.Elem())
+	case *types.Struct:
+		for i := range u.NumFields() {
+			field := u.Field(i)
+			if field.Name() != "_" && dynamicKey(field.Type()) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (f *fn) storeMap(m *mapTarget, value string) {
@@ -269,7 +338,9 @@ func (f *fn) assign(s *ast.AssignStmt) {
 		if len(s.Lhs) == 1 {
 			if !define && runs(s.Lhs[0]) {
 				if set := f.target(s.Lhs[0]); set != nil {
-					set(f.convert(f.expr(s.Rhs[0]), f.t(s.Rhs[0]), f.t(s.Lhs[0])))
+					t := f.t(s.Lhs[0])
+					value := f.convert(f.expr(s.Rhs[0]), f.t(s.Rhs[0]), t)
+					set(f.assignmentValue(t, value))
 					return
 				}
 			}

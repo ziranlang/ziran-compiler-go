@@ -6,12 +6,9 @@ fixedbugs/issue15002.go
 fixedbugs/issue15277.go
 fixedbugs/issue15281.go
 fixedbugs/issue16037_run.go
-fixedbugs/issue19040.go
 fixedbugs/issue19182.go
 fixedbugs/issue22605.go
-fixedbugs/issue23734.go
 fixedbugs/issue24491b.go
-fixedbugs/issue2615.go
 fixedbugs/issue27518b.go
 fixedbugs/issue29190.go
 fixedbugs/issue30116.go
@@ -29,7 +26,6 @@ fixedbugs/issue46903.go
 fixedbugs/issue49110.go
 fixedbugs/issue51733.go
 fixedbugs/issue54343.go
-fixedbugs/issue54467.go
 fixedbugs/issue5493.go
 fixedbugs/issue56990.go
 fixedbugs/issue57823.go
