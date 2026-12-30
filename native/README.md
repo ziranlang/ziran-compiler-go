@@ -38,8 +38,10 @@ go build -o gonative .
 ZX and the 64-bit host C comparison builds use a nonmoving mark-and-sweep
 heap. ZX requires a host that supplies live roots. Host C scans saved registers
 and goroutine stacks conservatively within a 4 GiB virtual heap reservation.
-`os` covers standard streams,
-arguments, the environment, file I/O, metadata and directory-relative operations.
+`os` covers standard streams, arguments, user and group IDs, the environment,
+file I/O, metadata and directory-relative operations. Go images start with a
+`/tmp` directory. A custom `TMPDIR` must already exist. Programs that reach
+time zone lookup embed the Go toolchain's IANA data through `time/tzdata`.
 `os.Root` uses the installed Go toolchain's path walker and the C99 descriptor
 API. The ZX file space is memory-backed and local to the image. The `net` package
 uses `getifaddrs` and `SIOCGIFMTU` to read addresses and look up interfaces by
@@ -69,10 +71,17 @@ objects queued for finalization. Pointer-free allocations smaller than eight
 bytes can share a 16-byte block. Programs that never read a heap profile omit
 the sampling hooks and tables.
 `runtime.GoroutineProfile` and `runtime/pprof` capture goroutine stacks and
-inherited labels. The `goroutine`, `heap`, `allocs`, `block`, `mutex` and
-custom profiles support text and compressed protobuf output. Blocking time
+inherited labels. The `goroutine`, `threadcreate`, `heap`, `allocs`, `block`,
+`mutex` and custom profiles support text and compressed protobuf output. Blocking time
 ends when the waiter becomes runnable. Mutex profiles attribute that wait to
-the unlocking goroutine. CPU, thread creation and leak profiles remain open.
+the unlocking goroutine. The single initial scheduler thread has no Go creator
+stack. Goroutine leak profiles remain open.
+
+CPU profiling samples the scheduler thread's CPU clock every 256 instrumented
+Go statement boundaries. Each elapsed interval is charged to the observed Go
+stack with its current labels. Long runtime or provider calls can shift samples
+to the next Go statement. The comparison suite checks the resulting samples
+and labels with `go tool pprof`.
 
 `runtime/trace` emits Go 1.26 execution traces with scheduling transitions,
 heap metrics, tasks, regions and log entries. The comparison suite reads them
