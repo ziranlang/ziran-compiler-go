@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"io"
 	"os"
 	"os/exec"
@@ -86,6 +87,20 @@ func signals() {
 	signal.Ignore(sig)
 	println(signal.Ignored(sig))
 	signal.Reset(sig)
+	ctx, stop := signal.NotifyContext(context.Background(), sig)
+	if err := syscall.Kill(os.Getpid(), sig); err != nil {
+		panic(err)
+	}
+	select {
+	case <-ctx.Done():
+		println(ctx.Err() == context.Canceled, context.Cause(ctx) != nil)
+	case <-time.After(2 * time.Second):
+		panic("signal did not cancel context")
+	}
+	stop()
+	ctx, stop = signal.NotifyContext(context.Background(), sig)
+	stop()
+	println(ctx.Err() == context.Canceled)
 }
 
 func main() {
