@@ -56,7 +56,11 @@ Non-nil `SysProcAttr` values are rejected with `ENOTSUP`. Reflection supports me
 `Value.CallSlice` using the same typed dispatch as ordinary Go closures.
 `reflect.MakeFunc` creates callable closures for compiled signatures and
 copies arguments into storage the callback can retain.
-Internet sockets, finalizers and call stack information are missing.
+Programs that inspect callers or stacks get a source map and one frame chain
+per goroutine. `runtime.Callers` returns portable return PCs. `CallersFrames`
+resolves them to function names and source positions, including `//line`
+directives. Stack dumps omit argument values and native machine addresses.
+Internet sockets and finalizers are missing.
 
 ```sh
 ../../../../../ziran run tests/poll_runtime.c  # descriptor and semaphore checks

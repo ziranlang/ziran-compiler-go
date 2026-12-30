@@ -363,8 +363,14 @@ func (v Value) FieldByName(name string) Value {
 	return Value{}
 }
 
-func (v Value) Pointer() uintptr              { return uintptr(v.word()) }
-func (v Value) UnsafePointer() unsafe.Pointer { return v.word() }
+func functionPC(p unsafe.Pointer) uintptr
+func (v Value) Pointer() uintptr {
+	if v.Kind() == Func {
+		return functionPC(v.word())
+	}
+	return uintptr(v.word())
+}
+func (v Value) UnsafePointer() unsafe.Pointer { return unsafe.Pointer(v.Pointer()) }
 func (v Value) NumMethod() int {
 	if v.t == nil {
 		v.wrong("NumMethod")

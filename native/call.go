@@ -39,7 +39,10 @@ func (f *fn) call(e *ast.CallExpr, discard bool) string {
 		}
 		return value
 	}
+	// The receiver can panic before the call. Nested arguments can change the active line.
+	f.traceAt(e.Lparen)
 	value := f.callWith(e, func(_ types.Type, v string) string { return v }, f)
+	f.traceAt(e.Lparen)
 	if results := f.sigOf(fun).Results(); results.Len() == 0 || discard {
 		return value
 	}

@@ -23,6 +23,7 @@ func (f *fn) braces(list []ast.Stmt) {
 }
 
 func (f *fn) stmt(s ast.Stmt) {
+	f.traceAt(s.Pos())
 	label := f.label
 	f.label = ""
 	switch s := s.(type) {
@@ -1075,6 +1076,7 @@ func (f *fn) selects(s *ast.SelectStmt, label string) {
 	var index []int
 	for i, clause := range list {
 		names[i] = f.next("case")
+		f.traceAt(clause.Pos())
 		var c, data string
 		send := 0
 		receive := func(e ast.Expr) {

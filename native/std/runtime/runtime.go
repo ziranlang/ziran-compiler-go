@@ -13,9 +13,22 @@ type Error interface {
 	RuntimeError()
 }
 
-type Func struct{ name string }
+type Func struct {
+	name  string
+	entry uintptr
+}
 
-func FuncForPC(pc uintptr) *Func { return nil }
+func traceInfo(pc uintptr) (name, file string, line int, entry uintptr)
+func tracePCs(skip int, pcs *uintptr, n int) int
+func traceStack(buf *byte, n int, all bool) int
+
+func FuncForPC(pc uintptr) *Func {
+	name, _, _, entry := traceInfo(pc)
+	if entry == 0 {
+		return nil
+	}
+	return &Func{name, entry}
+}
 func (f *Func) Name() string {
 	if f == nil {
 		return ""
@@ -31,17 +44,45 @@ type Frame struct {
 	Line     int
 	Entry    uintptr
 }
-type Frames struct{}
+type Frames struct{ pcs []uintptr }
 
-func (*Frames) Next() (Frame, bool)           { return Frame{}, false }
-func CallersFrames(callers []uintptr) *Frames { return &Frames{} }
-func Callers(skip int, pc []uintptr) int      { return 0 }
-func Caller(int) (uintptr, string, int, bool) { return 0, "", 0, false }
-func Stack(buf []byte, all bool) int          { return 0 }
-func KeepAlive(any)                           {}
-func SetFinalizer(obj any, finalizer any)     {}
-func GOMAXPROCS(int) int                      { return 1 }
-func NumCPU() int                             { return 1 }
+func (f *Frames) Next() (Frame, bool) {
+	for len(f.pcs) > 0 {
+		pc := f.pcs[0] &^ uintptr(1)
+		f.pcs = f.pcs[1:]
+		name, file, line, entry := traceInfo(pc)
+		if entry != 0 {
+			return Frame{pc, &Func{name, entry}, name, file, line, entry}, len(f.pcs) > 0
+		}
+	}
+	return Frame{}, false
+}
+func CallersFrames(callers []uintptr) *Frames { return &Frames{callers} }
+func Callers(skip int, pc []uintptr) int {
+	if len(pc) == 0 {
+		return 0
+	}
+	return tracePCs(skip, &pc[0], len(pc))
+}
+func Caller(skip int) (uintptr, string, int, bool) {
+	var pc uintptr
+	if tracePCs(skip+1, &pc, 1) == 0 {
+		return 0, "", 0, false
+	}
+	pc--
+	_, file, line, _ := traceInfo(pc)
+	return pc, file, line, true
+}
+func Stack(buf []byte, all bool) int {
+	if len(buf) == 0 {
+		return 0
+	}
+	return traceStack(&buf[0], len(buf), all)
+}
+func KeepAlive(any)                       {}
+func SetFinalizer(obj any, finalizer any) {}
+func GOMAXPROCS(int) int                  { return 1 }
+func NumCPU() int                         { return 1 }
 func GC()
 func Version() string { return "go1.27.4" }
 
@@ -57,11 +98,17 @@ func Gosched()
 func NumGoroutine() int
 
 func GOROOT() string
-func Breakpoint()                              {}
-func LockOSThread()                            {}
-func UnlockOSThread()                          {}
-func (f *Func) FileLine(uintptr) (string, int) { return "", 0 }
-func (f *Func) Entry() uintptr                 { return 0 }
+func Breakpoint()     {}
+func LockOSThread()   {}
+func UnlockOSThread() {}
+func (f *Func) FileLine(pc uintptr) (string, int) {
+	_, file, line, entry := traceInfo(pc)
+	if f == nil || entry != f.entry {
+		return "", 0
+	}
+	return file, line
+}
+func (f *Func) Entry() uintptr { return f.entry }
 
 type MemStats struct {
 	Alloc, TotalAlloc, Sys, Lookups, Mallocs, Frees                    uint64

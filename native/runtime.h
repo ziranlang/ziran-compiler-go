@@ -242,7 +242,66 @@ typedef struct GoDeferred {
   bool recovers; /* The deferred function itself may call recover. */
 } GoDeferred;
 
+#ifdef GO_SITE_COUNT
+/* Indexes in the generated table use the low bit for the return PC. */
+typedef struct {
+  const char *name, *file;
+  uint32_t line, entry;
+} GoSite;
+
+static const GoSite go_sites[GO_SITE_COUNT];
+static uint64_t go_function_pc(int32_t code);
+
+typedef struct GoTrace {
+  struct GoTrace *outer;
+  volatile uint32_t pc;
+} GoTrace;
+
+static GoTrace *go_top;
+
+static int64_t gort_runtime_tracePCs(int64_t skip, uint64_t *pcs, int64_t n) {
+  GoTrace *at = go_top;
+  while (at && skip > 0) {
+    at = at->outer;
+    skip--;
+  }
+  int64_t i = 0;
+  while (at && i < n) {
+    pcs[i++] = at->pc + 1;
+    at = at->outer;
+  }
+  return i;
+}
+
+static void gort_runtime_traceInfo(uint64_t pc, GoString *name, GoString *file,
+                                   int64_t *line, uint64_t *entry) {
+  if (pc < 2 || (pc >> 1) >= GO_SITE_COUNT) {
+    return;
+  }
+  const GoSite *site = &go_sites[pc >> 1];
+  *name = GO_TEXT(site->name, strlen(site->name));
+  *file = GO_TEXT(site->file, strlen(site->file));
+  *line = site->line;
+  *entry = site->entry;
+}
+#endif
+
+static uint64_t gort_internal_reflectlite_functionPC(void *p) {
+  if (!p) {
+    return 0;
+  }
+  GoCode code = ((GoFunc *)p)->code;
+#ifdef GO_SITE_COUNT
+  return go_function_pc(code);
+#else
+  return (uint64_t)code << 1;
+#endif
+}
+
 typedef struct GoFrame {
+#ifdef GO_SITE_COUNT
+  GoTrace *trace;
+#endif
   struct GoFrame *outer;
   GoDeferred *deferred;
   jmp_buf *jump; /* Zero when no deferred call can recover. */
@@ -256,6 +315,9 @@ static GoFrame *go_frame; /* Functions with deferred calls. */
 static GoFrame *go_called;
 
 static inline void go_enter(GoFrame *f, jmp_buf *jump) {
+#ifdef GO_SITE_COUNT
+  f->trace = go_top;
+#endif
   f->outer = go_frame;
   f->deferred = 0;
   f->jump = jump;
@@ -290,6 +352,10 @@ static inline void go_run_deferred(GoFrame *f) {
 }
 
 static _Noreturn void go_panic(GoAny value) {
+#ifdef GO_SITE_COUNT
+  GoTrace panic_site = {go_top, 2};
+  go_top = &panic_site;
+#endif
   while (go_frame) {
     /* The panic replaces one whose deferred calls were running. */
     GoFrame *f = go_frame;
@@ -299,6 +365,9 @@ static _Noreturn void go_panic(GoAny value) {
     while (f->deferred) {
       go_run_one(f);
       if (f->recovered) {
+#ifdef GO_SITE_COUNT
+        go_top = f->trace;
+#endif
         _longjmp(*f->jump, 1);
       }
     }
@@ -2072,6 +2141,11 @@ typedef struct GoRoutine {
   uint64_t item[4];
   GoFunc *start;
   GoFrame *frame, *called;
+#ifdef GO_SITE_COUNT
+  GoTrace *trace;
+  struct GoRoutine *older, *newer;
+  int64_t id;
+#endif
   const void *key; /* What a parked goroutine waits for. */
   bool done;
 #ifdef GO_HAS_EXIT
@@ -2091,6 +2165,53 @@ typedef struct GoRoutine {
 static GoRoutine *go_current, *go_first, *go_last;
 static GoRoutine *go_parked[256];
 static int64_t go_alive;
+#ifdef GO_SITE_COUNT
+static GoRoutine *go_youngest;
+static int64_t go_next_id;
+
+/* Copy the exact prefix that fits, even when the final line is truncated. */
+static void go_stack_text(uint8_t *buf, int64_t room, int64_t *n, const char *s) {
+  int64_t len = (int64_t)strlen(s);
+  if (len > room - *n) {
+    len = room - *n;
+  }
+  if (len) {
+    memcpy(buf + *n, s, len);
+    *n += len;
+  }
+}
+
+static int64_t gort_runtime_traceStack(uint8_t *buf, int64_t room, bool all) {
+  int64_t n = 0;
+  char number[64];
+  GoRoutine *g = go_current;
+  while (g && n < room) {
+    bool running = g == go_current;
+    snprintf(number, sizeof number, "%sgoroutine %lld [%s]:\n", n ? "\n" : "",
+             (long long)g->id,
+             running  ? "running"
+             : g->key ? "waiting"
+                      : "runnable");
+    go_stack_text(buf, room, &n, number);
+    for (GoTrace *t = running ? go_top->outer : g->trace; t && n < room; t = t->outer) {
+      const GoSite *site = &go_sites[t->pc >> 1];
+      go_stack_text(buf, room, &n, site->name);
+      go_stack_text(buf, room, &n, "()\n\t");
+      go_stack_text(buf, room, &n, site->file);
+      snprintf(number, sizeof number, ":%u +0x%x\n", site->line, t->pc - site->entry);
+      go_stack_text(buf, room, &n, number);
+    }
+    if (!all) {
+      break;
+    }
+    g = running ? go_youngest : g->older;
+    if (g == go_current) {
+      g = g->older;
+    }
+  }
+  return n;
+}
+#endif
 
 static void go_ready(GoRoutine *g) {
   g->next = 0;
@@ -2117,6 +2238,9 @@ static _Noreturn void gort_runtime_Goexit(void) {
     go_frame->panicking = false;
   }
   while (go_frame) {
+#ifdef GO_SITE_COUNT
+    go_top = go_frame->trace;
+#endif
     go_run_deferred(go_frame);
   }
   _longjmp(*go_current->exit, 1);
@@ -2255,6 +2379,14 @@ static void go_start(GoFunc *f) {
   GO_CHECK(f);
   GoRoutine *g = go_new(sizeof *g);
   g->start = f;
+#ifdef GO_SITE_COUNT
+  g->id = ++go_next_id;
+  g->older = go_youngest;
+  if (go_youngest) {
+    go_youngest->newer = g;
+  }
+  go_youngest = g;
+#endif
   go_begin(g);
   go_alive++;
   go_ready(g);
@@ -2459,7 +2591,26 @@ static void go_schedule(GoFunc *start) {
     go_current = g;
     go_frame = g->frame;
     go_called = g->called;
+#ifdef GO_SITE_COUNT
+    go_top = g->trace;
+#endif
     go_resume(g);
+#ifdef GO_SITE_COUNT
+    g->trace = go_top;
+    go_top = 0;
+    if (g->done) {
+      if (g->older) {
+        g->older->newer = g->newer;
+      }
+      if (g->newer) {
+        g->newer->older = g->older;
+      } else {
+        go_youngest = g->older;
+      }
+      g->trace = 0;
+      g->older = g->newer = 0;
+    }
+#endif
     g->frame = go_frame;
     g->called = go_called;
     if (g->done) {

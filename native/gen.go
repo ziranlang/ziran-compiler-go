@@ -23,6 +23,7 @@ type instance struct {
 }
 
 type gen struct {
+	sources         *sourceMap
 	p               *program
 	serial          int
 	records         map[string][]*ctype
@@ -57,6 +58,9 @@ type gen struct {
 
 // A fn emits one C function.
 type fn struct {
+	entry, literalCount int
+	sourceName          string
+
 	g        *gen
 	info     *types.Info
 	with     map[*types.TypeParam]types.Type
@@ -96,7 +100,11 @@ type scope struct {
 }
 
 func compile(p *program, main *pkg, header string) []byte {
-	g := &gen{p: p, records: map[string][]*ctype{}, descriptors: map[string][]*ctype{},
+	return generate(p, main, header, nil)
+}
+
+func generate(p *program, main *pkg, header string, sources *sourceMap) []byte {
+	g := &gen{p: p, sources: sources, records: map[string][]*ctype{}, descriptors: map[string][]*ctype{},
 		wrappers: map[wrapperKey]string{}, shapes: map[string]*shape{}, called: map[string]bool{}, declared: map[*types.Func]*ast.FuncDecl{},
 		home: map[*types.Package]*pkg{}, linked: map[string]*types.Func{}, instances: map[*types.Func][]*instance{},
 		globals: map[*types.Var]string{}, values: map[string]string{},
@@ -222,6 +230,13 @@ func compile(p *program, main *pkg, header string) []byte {
 		fn, ok := runtime.types.Scope().Lookup(name).(*types.Func)
 		return ok && len(g.instances[fn]) != 0
 	}
+	// Only programs reaching the stack API need a frame chain and source map.
+	if sources == nil && (used("tracePCs") || used("traceInfo") || used("traceStack")) {
+		return generate(p, main, header, newSourceMap())
+	}
+	if sources != nil {
+		header = fmt.Sprintf("#define GO_SITE_COUNT %d\n", len(sources.sites)) + header
+	}
 	if used("Goexit") {
 		header = "#define GO_HAS_EXIT 1\n" + header
 	}
@@ -238,6 +253,9 @@ func compile(p *program, main *pkg, header string) []byte {
 	}
 	out.WriteString(types_.String())
 	out.WriteString(g.prototypes.String())
+	if sources != nil {
+		g.writeSources(&out)
+	}
 	out.WriteString(described.String())
 	out.WriteString(g.data.String())
 	out.WriteString(g.code.String())
@@ -268,7 +286,7 @@ func (g *gen) marks(out *strings.Builder) {
 		lines = append(lines, line)
 	}
 	sort.Strings(lines)
-	fmt.Fprintf(out, "#ifdef GO_ON_ZX\nstatic void go_mark_globals(void) {\n%s  go_mark_range((uint32_t)(uintptr_t)go_parked, sizeof go_parked);\n}\n#endif\n\n", strings.Join(lines, ""))
+	fmt.Fprintf(out, "#ifdef GO_ON_ZX\nstatic void go_mark_globals(void) {\n%s  go_mark_range((uint32_t)(uintptr_t)go_parked, sizeof go_parked);\n#ifdef GO_SITE_COUNT\n  go_mark((uint32_t)(uintptr_t)go_youngest);\n#endif\n}\n#endif\n\n", strings.Join(lines, ""))
 }
 
 func (g *gen) drain() {
@@ -493,6 +511,9 @@ func (g *gen) emit(made *instance) {
 	decl, sig := g.declared[made.fn], made.fn.Signature()
 	f := &fn{g: g, info: g.home[made.fn.Pkg()].info, with: made.with, sig: sig,
 		names: map[types.Object]string{}, boxed: map[types.Object]bool{}}
+	if g.sources != nil {
+		f.traceStart(made.name, functionName(made.fn), decl.Pos())
+	}
 	f.findBoxed(decl.Body)
 	if r := sig.Recv(); r != nil && len(decl.Recv.List[0].Names) > 0 {
 		f.param(f.info.Defs[decl.Recv.List[0].Names[0]], "p_recv")
@@ -549,6 +570,9 @@ func (f *fn) body(kind *ast.FuncType, body *ast.BlockStmt) {
 	results := subst(f.sig.Results(), f.with).(*types.Tuple)
 	if !f.deferred {
 		f.block(body.List)
+		if results.Len() == 0 {
+			f.traceEnd()
+		}
 		if results.Len() > 0 && !ends(body.List) {
 			f.line("go_unreachable();")
 			f.line("return %s;", f.zeroResult(results))
@@ -583,6 +607,7 @@ func (f *fn) body(kind *ast.FuncType, body *ast.BlockStmt) {
 			f.line("{")
 		}
 		f.block(body.List)
+		f.traceAt(body.Rbrace)
 		f.line("goto done;")
 		f.line("}")
 	})
@@ -660,6 +685,14 @@ func (f *fn) zeroResult(results *types.Tuple) string {
 }
 
 func (f *fn) returnResults(values []string, results *types.Tuple) {
+	if f.entry != 0 {
+		// Evaluate every return operand while its Go frame is still visible.
+		values = append([]string(nil), values...)
+		for i, v := range values {
+			values[i] = f.tmp(results.At(i).Type(), v)
+		}
+		f.traceEnd()
+	}
 	switch len(values) {
 	case 0:
 		f.line("return;")
@@ -785,6 +818,8 @@ func (g *gen) global(v *types.Var) string {
 func (g *gen) initializer(item *pkg, init *types.Initializer) string {
 	f := &fn{g: g, info: item.info, sig: types.NewSignatureType(nil, nil, nil, nil, nil, false),
 		names: map[types.Object]string{}, boxed: map[types.Object]bool{}}
+	name := f.next("init")
+	f.traceStart(name, item.types.Path()+".init", init.Rhs.Pos())
 	f.findBoxed(init.Rhs)
 	if len(init.Lhs) == 1 {
 		v := init.Lhs[0]
@@ -803,7 +838,7 @@ func (g *gen) initializer(item *pkg, init *types.Initializer) string {
 			}
 		}
 	}
-	name := f.next("init")
+	f.traceEnd()
 	fmt.Fprintf(&g.prototypes, "static void %s(void);\n", name)
 	fmt.Fprintf(&g.code, "static void %s(void) {\n%s}\n\n", name, f.text())
 	return "  " + name + "();\n"

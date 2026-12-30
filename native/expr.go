@@ -234,6 +234,12 @@ func (f *fn) function(e ast.Expr) string {
 	value := "(&" + enter + "_value)"
 	fmt.Fprintf(&f.g.data, "static GoFunc %s_value = {K_%s};\n", enter, enter)
 	f.g.add(f.g.shapeOf(sig), enter)
+	if s := f.g.sources; s != nil {
+		s.wrappers[enter] = name
+		if strings.HasPrefix(name, "gort_") {
+			s.entries[name] = f.g.site(functionName(object), object.Pos(), 0)
+		}
+	}
 	f.g.values[name] = value
 	return value
 }
@@ -242,6 +248,14 @@ func (f *fn) literalFunction(e *ast.FuncLit) string {
 	sig := f.sigOf(e)
 	name, env := f.next("func"), f.next("env")
 	inner := &fn{g: f.g, info: f.info, with: f.with, sig: f.info.TypeOf(e).(*types.Signature), names: map[types.Object]string{}, boxed: f.boxed}
+	if f.g.sources != nil {
+		f.literalCount++
+		prefix := f.sourceName + ".func"
+		if strings.Contains(f.sourceName, ".func") {
+			prefix = f.sourceName + "."
+		}
+		inner.traceStart(name, fmt.Sprint(prefix, f.literalCount), e.Pos())
+	}
 	fields, stores := f.captured(inner, e.Body, env)
 	if !recovering(f.info, e.Body) {
 		inner.line("go_called = 0;")
@@ -443,6 +457,14 @@ func (f *fn) method(e *ast.SelectorExpr, sig *types.Signature) string {
 	s := f.info.Selections[e]
 	params, args := f.g.params(sig)
 	name := f.next("method")
+	if f.g.sources != nil {
+		method := s.Obj().(*types.Func)
+		display := functionName(method)
+		if s.Kind() == types.MethodVal {
+			display += "-fm"
+		}
+		f.g.sources.entries[name] = f.g.site(display, method.Pos(), 0)
+	}
 	inner := &fn{g: f.g, info: f.info, with: f.with, sig: sig, names: map[types.Object]string{}}
 	body := ""
 	var fields, stores []string
@@ -600,6 +622,7 @@ func (f *fn) index(e *ast.IndexExpr) string {
 	if !simple(i) && f.info.Types[e.Index].Value == nil {
 		i = f.tmp(types.Default(f.t(e.Index)), i)
 	}
+	f.traceAt(e.Lbrack)
 	count, items := "", ""
 	switch u := under(t).(type) {
 	case *types.Basic:
@@ -649,6 +672,7 @@ func (f *fn) slice(e *ast.SliceExpr) string {
 	bound(e.Low, &low)
 	bound(e.High, &high)
 	bound(e.Max, &limit)
+	f.traceAt(e.Lbrack)
 	if isString(t) {
 		return f.tmp(t, fmt.Sprintf("go_slice_text(%s, %s, %s)", base, low, orLength(e.High, high, base+".n")))
 	}

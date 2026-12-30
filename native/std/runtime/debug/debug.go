@@ -21,5 +21,12 @@ func SetGCPercent(percent int) int
 func SetMemoryLimit(int64) int64 { return 1<<63 - 1 }
 func SetMaxStack(int) int        { return 1 << 30 }
 func FreeOSMemory()              { runtime.GC() }
-func Stack() []byte              { return nil }
-func PrintStack()                {}
+func Stack() []byte {
+	for size := 1024; ; size *= 2 {
+		buf := make([]byte, size)
+		if n := runtime.Stack(buf, false); n < len(buf) {
+			return buf[:n]
+		}
+	}
+}
+func PrintStack() { print(string(Stack())) }
