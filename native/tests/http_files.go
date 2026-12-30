@@ -74,7 +74,9 @@ func files(dir string) {
 		handler.ServeHTTP(w, httptest.NewRequest("GET", "/note.txt", nil))
 		fmt.Println(w.Code, w.Body.String())
 	}
-	for _, transport := range []http.RoundTripper{http.NewFileTransport(d), http.NewFileTransportFS(fs)} {
+	registered := &http.Transport{}
+	registered.RegisterProtocol("file", http.NewFileTransportFS(fs))
+	for _, transport := range []http.RoundTripper{registered, http.NewFileTransport(d), http.NewFileTransportFS(fs)} {
 		r, err := http.NewRequest("GET", "file:///note.txt", nil)
 		must(err)
 		res, err := transport.RoundTrip(r)

@@ -43,7 +43,9 @@ def compiled(tool, source, folder, level):
     # global below 256 MiB. Linux PIE randomization puts it far above that.
     if sys.platform.startswith('linux') and source.name == 'nilptr.go' and source.parent.name == 'test':
         extra.append('-no-pie')
-    code, text = run([*HOST, *extra, level, c, '-lm', '-o', program], 120)
+    # The HTTP client and server pull in both TLS and certificate validation.
+    compile_seconds = 300 if source.name == 'http_unix.go' else 120
+    code, text = run([*HOST, *extra, level, c, '-lm', '-o', program], compile_seconds)
     return (None, text) if code else ([program], b'')
 
 

@@ -68,7 +68,9 @@ address resolution. `net.FileConn`, `net.FileListener` and `net.FilePacketConn`
 duplicate Unix socket descriptors. Closing the original file leaves the new
 connection or listener usable. The HTTP client and server tests use a Unix
 listener with a custom dialer and exercise redirects, forms, connection
-reservations, cancellation and shutdown. ZX has no validated FIPS mode.
+reservations, cancellation, proxy requests and shutdown. The TLS test checks
+an ephemeral Ed25519 certificate with an isolated root pool and rejects a
+mismatched IP address. ZX has no validated FIPS mode.
 Requests to change enforcement through Go's runtime hooks fail explicitly.
 Direct `Syscall6` calls
 with constant `SYS_RECVMMSG` and `SYS_SENDMMSG` support scatter/gather batches.
