@@ -301,7 +301,7 @@ static Text primary(Parser *p) {
   }
 
   if (at(p, "[") && same(p->tok->next->text, "]") &&
-      same(p->tok->next->next->text, "byte") &&
+      word(p->tok->next->next->text, "byte uint8") &&
       same(p->tok->next->next->next->text, "(")) {
     pop(p);
     pop(p);
@@ -402,6 +402,14 @@ static Text primary(Parser *p) {
     Text value = expression(p, 1);
     need(p, ")");
     return format(p, "(%s)", value);
+  }
+  if (word(s, "byte uint8") && same(p->tok->next->text, "(")) {
+    pop(p);
+    need(p, "(");
+    Text value = expression(p, 1);
+    take(p, ",");
+    need(p, ")");
+    return format(p, "((%s)&255)", value);
   }
   if (take(p, "int") || take(p, "int64") || take(p, "uintptr") || take(p, "uint64") ||
       take(p, "rune")) {

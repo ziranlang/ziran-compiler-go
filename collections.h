@@ -97,10 +97,10 @@ static Text make_collection(Parser *p) {
   need(p, ")");
   Text value = format(p, "$array([],%s,%s,%s)", n, c, z);
   if (p->frames && !record) {
-    unsigned width = word(elem, "byte bool") ? 1
-                     : same(elem, "rune")    ? 4
-                     : same(elem, "string")  ? 16
-                                             : 8;
+    unsigned width = word(elem, "byte uint8 bool") ? 1
+                     : same(elem, "rune")          ? 4
+                     : same(elem, "string")        ? 16
+                                                   : 8;
     return format(p, "$trackSlice(%s,%u)", value, width);
   }
   return value;

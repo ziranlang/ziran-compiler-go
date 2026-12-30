@@ -89,7 +89,7 @@ static Text type(Parser *p) {
     return format(p, "{%s}", fields);
   }
   if (take(p, "uintptr") || take(p, "uint64") || take(p, "int64") || take(p, "int") ||
-      take(p, "byte") || take(p, "rune") || take(p, "float64")) {
+      take(p, "byte") || take(p, "uint8") || take(p, "rune") || take(p, "float64")) {
     return "number";
   }
   if (take(p, "string")) {
