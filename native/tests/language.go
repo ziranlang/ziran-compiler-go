@@ -34,6 +34,13 @@ func gmap[T, U any](in []T, f func(T) U) []U {
 }
 
 func main() {
+	type comparisonText string
+	const empty comparisonText = ""
+	callsToText := 0
+	getText := func() comparisonText { callsToText++; return "\x00" }
+	println(getText() == empty, empty != getText(), getText() > empty, empty < getText(), getText() <= empty, empty >= getText())
+	println(callsToText)
+
 	rows := [][]int{{2}, {1, 3}, {1, 2}}
 	slices.SortFunc(rows, slices.Compare)
 	if rows[0][1] != 2 || rows[2][0] != 2 {

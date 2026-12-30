@@ -902,6 +902,16 @@ func (f *fn) binaryExpr(e *ast.BinaryExpr) string {
 	if len(f.out) > mark && f.info.Types[e.X].Value == nil {
 		f.hold2(mark, &left, x)
 	}
+	// Every nonempty string sorts after the empty string, including NUL.
+	// Compare lengths after evaluating the nonconstant operand exactly once.
+	if compareText {
+		if v := f.info.Types[e.Y].Value; v != nil && constant.StringVal(v) == "" {
+			return fmt.Sprintf("((%s).n %s 0)", left, e.Op)
+		}
+		if v := f.info.Types[e.X].Value; v != nil && constant.StringVal(v) == "" {
+			return fmt.Sprintf("(0 %s (%s).n)", e.Op, right)
+		}
+	}
 	switch e.Op {
 	case token.EQL:
 		return f.equal(e.Pos(), left, right, x, y)
