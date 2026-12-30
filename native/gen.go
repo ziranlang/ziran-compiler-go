@@ -168,7 +168,10 @@ func generate(p *program, main *pkg, header string, sources *sourceMap, callback
 			g.linked[link[0]+"."+link[1]] = body
 		}
 	}
-	failure := g.box(p.packages["runtime"].types.Scope().Lookup("errorString").Type())
+	runtimeScope := p.packages["runtime"].types.Scope()
+	failure := g.box(runtimeScope.Lookup("errorString").Type())
+	nilPanic := g.box(types.NewPointer(runtimeScope.Lookup("PanicNilError").Type()))
+	assertion := g.box(types.NewPointer(runtimeScope.Lookup("TypeAssertionError").Type()))
 	g.called["Error"], g.called["String"] = true, true
 
 	// The runtime numbers its own two functions.
@@ -330,7 +333,10 @@ func generate(p *program, main *pkg, header string, sources *sourceMap, callback
 	for _, b := range g.bodies {
 		g.writeBody(&out, b)
 	}
-	fmt.Fprintf(&out, "static const GoType *const go_error_type = %s;\n\nstatic void go_main(void *env) {\n  (void)env;\n%s  %s();\n}\n\n", failure, inits.String(), entry)
+	fmt.Fprintf(&out, "static const GoType *const go_error_type = %s;\n", failure)
+	fmt.Fprintf(&out, "static const GoType *const go_nil_panic_type = %s;\n", nilPanic)
+	fmt.Fprintf(&out, "static const GoType *const go_assertion_type = %s;\n", assertion)
+	fmt.Fprintf(&out, "\nstatic void go_main(void *env) {\n  (void)env;\n%s  %s();\n}\n\n", inits.String(), entry)
 	for _, s := range g.shapeOrder {
 		s.define(&out)
 	}

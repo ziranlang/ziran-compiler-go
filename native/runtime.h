@@ -322,7 +322,13 @@ static inline void go_run_deferred(GoFrame *f) {
 static void go_panic_traceback(void);
 #endif
 
+static const GoType *const go_nil_panic_type; /* *runtime.PanicNilError */
+static const GoType *const go_assertion_type; /* *runtime.TypeAssertionError */
+
 static _Noreturn void go_panic(GoAny value) {
+  if (!value.t) {
+    value = (GoAny){go_nil_panic_type, &go_zerobase};
+  }
 #ifdef GO_SITE_COUNT
   GoTrace panic_site = {go_top, 2};
   go_top = &panic_site;
@@ -357,10 +363,14 @@ static _Noreturn void go_panic(GoAny value) {
 
 static const GoType *const go_error_type; /* runtime.errorString */
 
-static _Noreturn void go_panic_text(const char *text) {
+static _Noreturn void go_panic_message(const GoType *type, const char *text) {
   GoString *s = go_new(sizeof *s);
   *s = GO_TEXT(text, (int64_t)strlen(text));
-  go_panic((GoAny){go_error_type, s});
+  go_panic((GoAny){type, s});
+}
+
+static _Noreturn void go_panic_text(const char *text) {
+  go_panic_message(go_error_type, text);
 }
 
 /* A failure that the program cannot recover from. */
@@ -1312,8 +1322,10 @@ static _Noreturn void go_assert_failed(GoAny value, const GoType *from,
                                        const GoType *wanted) {
   const char *want = (const char *)wanted->name.p, *source = (const char *)from->name.p;
   if (!value.t) {
-    go_panic_text(go_format("interface conversion: %s is nil, not %s",
-                            from->bare.n ? source : "interface", want, ""));
+    go_panic_message(go_assertion_type,
+                     go_format("interface conversion: %s is nil, not %s",
+                               wanted->kind == GO_INTERFACE ? "interface" : source,
+                               want, ""));
   }
   const char *have = (const char *)value.t->name.p;
   if (go_same_text(value.t->name, wanted->name) && value.t != wanted) {
@@ -1321,7 +1333,7 @@ static _Noreturn void go_assert_failed(GoAny value, const GoType *from,
         go_same_text(value.t->package, wanted->package)
             ? "interface conversion: %s is %s, not %s (types from different scopes)"
             : "interface conversion: %s is %s, not %s (types from different packages)";
-    go_panic_text(go_format(message, source, have, want));
+    go_panic_message(go_assertion_type, go_format(message, source, have, want));
   }
   if (wanted->kind == GO_INTERFACE) {
     for (int j = 0; j < wanted->method_count; j++) {
@@ -1329,12 +1341,15 @@ static _Noreturn void go_assert_failed(GoAny value, const GoType *from,
       one.methods += j;
       one.method_count = 1;
       if (!go_implements(value.t, &one)) {
-        go_panic_text(go_format("interface conversion: %s is not %s: missing method %s",
-                                have, want, (const char *)one.methods->name.p));
+        go_panic_message(
+            go_assertion_type,
+            go_format("interface conversion: %s is not %s: missing method %s", have,
+                      want, (const char *)one.methods->name.p));
       }
     }
   }
-  go_panic_text(
+  go_panic_message(
+      go_assertion_type,
       go_format("interface conversion: %s is %s, not %s", source, have, want));
 }
 

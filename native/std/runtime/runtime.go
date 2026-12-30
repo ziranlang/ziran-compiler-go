@@ -124,6 +124,20 @@ type errorString string
 func (e errorString) RuntimeError() {}
 func (e errorString) Error() string { return string(e) }
 
+// A nil panic must remain distinguishable from a call to recover outside
+// of a panic. A typed nil pointer already has a dynamic type of its own.
+type PanicNilError struct{ _ [0]*PanicNilError }
+
+func (*PanicNilError) Error() string { return "runtime error: panic called with nil argument" }
+func (*PanicNilError) RuntimeError() {}
+
+// The assertion site formats its diagnostic from the two type descriptors.
+// The C runtime allocates this single-string payload for the pointer receiver.
+type TypeAssertionError struct{ message string }
+
+func (e *TypeAssertionError) Error() string { return e.message }
+func (*TypeAssertionError) RuntimeError()   {}
+
 // Goexit runs the calling goroutine's deferred calls and ends that goroutine.
 func Goexit()
 func Gosched()
