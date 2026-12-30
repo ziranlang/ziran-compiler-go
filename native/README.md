@@ -18,11 +18,14 @@ go build -o gonative .
   demand from `main`. A construct without a lowering is an error only when the
   program can reach it.
 - `json.go` emits typed `encoding/json` calls for plain records with string,
-  integer, boolean and simple slice fields. Encoding uses Go's quoting and
-  formatting. For a nil slice of records, `json.h` checks compact JSON with
-  the exact field order before allocating the result. It validates plain UTF-8
+  integer, boolean and simple slice fields. Encoding reserves space for the
+  minimum output size and uses Go's quoting and formatting. For a nil slice
+  of records, `json.h` checks compact JSON with the exact field order before
+  allocating the result. It validates plain UTF-8
   directly and uses Go's `jsonwire` to parse escapes and replace invalid UTF-8.
-  Go's decoder handles other layouts, reused slices and error reporting.
+  A destination passed through `any` can reuse a generated decoder when its
+  Go type matches exactly. Go's decoder handles other layouts, reused slices
+  and error reporting.
 - `runtime.h` has maps, strings, interfaces, panics, goroutines, channels and
   timers. Goroutines share one thread: ZX fibers in an image, `ucontext` in a
   host build. `netpoll.h` schedules descriptor waits alongside timers, wakes

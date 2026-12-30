@@ -63,11 +63,26 @@ func jsonRecord(t types.Type) []jsonField {
 	return fields
 }
 
-// Specialize only direct calls with a statically known dynamic type. The
-// calling convention still boxes arguments once, in normal Go order.
+// Finish the dispatcher after all reachable calls have been lowered, so an
+// interface call can use a decoder generated later in a different function.
+func (g *gen) jsonDispatch() {
+	if g.jsonUnmarshal == "" {
+		return
+	}
+	bytes := g.c(types.NewSlice(types.Typ[types.Byte]))
+	head := fmt.Sprintf("static GoAny go_json_unmarshal(%s data, GoAny dst)", bytes)
+	fmt.Fprintf(&g.prototypes, "%s;\n", head)
+	fmt.Fprintf(&g.code, "%s {\n%s  return %s(data, dst);\n}\n", head, g.jsonCases.String(), g.jsonUnmarshal)
+}
+
+// The calling convention still boxes arguments once, in normal Go order.
 func (g *gen) jsonCall(fn *types.Func, original string, t types.Type) string {
 	decode := fn.Name() == "Unmarshal"
 	if decode {
+		if isInterface(t) {
+			g.jsonUnmarshal = original
+			return "go_json_unmarshal"
+		}
 		ptr, ok := types.Unalias(t).(*types.Pointer)
 		if !ok {
 			return original
@@ -104,6 +119,7 @@ func (g *gen) jsonCall(fn *types.Func, original string, t types.Type) string {
 	g.jsonCalls[key] = name
 	if decode {
 		g.jsonDecoder(name, original, bytes, g.c(t), g.c(elem), fields)
+		fmt.Fprintf(&g.jsonCases, "  if (dst.t == %s) return %s(data, dst);\n", g.descriptor(types.NewPointer(t)), name)
 		return name
 	}
 	result := g.result(fn.Signature())
@@ -119,6 +135,26 @@ func (g *gen) jsonCall(fn *types.Func, original string, t types.Type) string {
 		emit("  if (!src->p) {")
 		put("null")
 		emit("  } else {")
+		// Reserve at least the punctuation, keys and shortest possible values.
+		// This bound needs no pass over the input or guesses about text length.
+		width := 2 // closing brace and the next comma or closing bracket
+		for _, field := range fields {
+			width += 1 + len(field.key) // opening brace or comma, key and colon
+			_, slice := under(field.typ).(*types.Slice)
+			switch {
+			case isString(field.typ), slice:
+				width += 2
+			case basicInfo(field.typ)&types.IsBoolean != 0:
+				width += 4
+			default:
+				width++
+			}
+		}
+		emit("  if (src->n > 0) {")
+		emit("    b.c = 1 + src->n * %d;", width)
+		emit("    GO_MAKE(b.c, b.c, 1);")
+		emit("    b.p = go_new_plain(b.c);")
+		emit("  }")
 		put("[")
 		emit("  for (int64_t i = 0; i < src->n; i++) {")
 		emit("  const %s *v = &src->p[i];", g.c(elem))

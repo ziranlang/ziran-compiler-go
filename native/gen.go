@@ -39,6 +39,8 @@ type gen struct {
 	reflectCalls    bool
 	makeCallback    string
 	jsonCalls       map[string]string
+	jsonUnmarshal   string
+	jsonCases       strings.Builder
 	called          map[string]bool // Method names called through interfaces.
 	localDefs       map[*types.Func][]localDef
 	declared        map[*types.Func]*ast.FuncDecl
@@ -252,6 +254,7 @@ func generate(p *program, main *pkg, header string, sources *sourceMap, callback
 		inits.WriteString(initFunctions[item])
 	}
 
+	g.jsonDispatch()
 	var out, types_, described strings.Builder
 	if g.makeCallback != "" {
 		g.reflectMakers()

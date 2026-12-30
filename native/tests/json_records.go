@@ -26,6 +26,7 @@ type Options struct {
 }
 
 func main() {
+	checkDynamic()
 	checkDecode()
 	checkQuoted()
 	var rows []Entry
@@ -123,4 +124,22 @@ func checkQuoted() {
 		}
 		fmt.Printf("%q %q\n", rows[0].Name, rows[0].Tags)
 	}
+}
+
+func decodeInto(raw string, dst any) error {
+	return json.Unmarshal([]byte(raw), dst)
+}
+
+func checkDynamic() {
+	var rows []Entry
+	const raw = `[{"key":"á\n","delta":-3,"Count":7,"Active":true,"labels":["x"],"Codes":[1],"Flags":null}]`
+	fmt.Println(decodeInto(raw, &rows), rows[0].Key, rows[0].Words)
+	rows[0].Hidden = 5
+	fmt.Println(decodeInto(raw, &rows), rows[0].Hidden)
+	var other []struct {
+		Key string `json:"key"`
+	}
+	fmt.Println(decodeInto(raw, &other), other[0].Key)
+	var nilRows *[]Entry
+	fmt.Println(decodeInto(raw, nilRows) != nil, decodeInto(raw, nil) != nil)
 }
