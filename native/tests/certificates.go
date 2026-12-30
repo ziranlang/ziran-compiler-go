@@ -4,7 +4,9 @@ package main
 
 import (
 	"bytes"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -13,6 +15,9 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"os"
+	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -53,7 +58,65 @@ func identifiers() {
 	}
 }
 
+// Compare Go's rejection of nil roots. No replacement roots are installed.
+func rejectNilRoots() {
+	defer func() {
+		if v := recover(); v != "roots must be non-nil" {
+			panic("expected nil roots rejection")
+		}
+	}()
+	x509.SetFallbackRoots(nil)
+}
+
+func roots(ca, leaf *x509.Certificate, now time.Time) {
+	rejectNilRoots()
+	// Override both system paths only in this process. An empty directory
+	// used as the bundle file must first surface a real read error.
+	dir, err := os.MkdirTemp("", "go-x509-")
+	must(err)
+	defer os.RemoveAll(dir)
+	must(os.Setenv("SSL_CERT_FILE", dir))
+	must(os.Setenv("SSL_CERT_DIR", dir))
+	_, err = leaf.Verify(x509.VerifyOptions{CurrentTime: now})
+	var missing x509.SystemRootsError
+	if !errors.As(err, &missing) {
+		panic("expected system root error")
+	}
+	cause := missing.Unwrap()
+	fmt.Println(cause != nil && strings.Contains(missing.Error(), cause.Error()))
+	file := filepath.Join(dir, "ca.pem")
+	must(os.WriteFile(file, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.Raw}), 0600))
+	must(os.Setenv("SSL_CERT_FILE", file))
+	pool, err := x509.SystemCertPool()
+	must(err)
+	chains, err := leaf.Verify(x509.VerifyOptions{Roots: pool, CurrentTime: now})
+	must(err)
+	fmt.Println(len(pool.Subjects()), chains[0][1].Equal(ca))
+}
+
+func encodings() {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	must(err)
+	der, err := x509.MarshalECPrivateKey(key)
+	must(err)
+	parsed, err := x509.ParseECPrivateKey(der)
+	must(err)
+	fmt.Println(parsed.Equal(key))
+	// Exercise legacy PEM compatibility on a public record only.
+	public, err := x509.MarshalPKIXPublicKey(key.Public())
+	must(err)
+	password := make([]byte, 32)
+	_, err = rand.Read(password)
+	must(err)
+	block, err := x509.EncryptPEMBlock(rand.Reader, "PUBLIC KEY", public, password, x509.PEMCipherAES256)
+	must(err)
+	plain, err := x509.DecryptPEMBlock(block, password)
+	must(err)
+	fmt.Println(x509.IsEncryptedPEMBlock(block), bytes.Equal(public, plain))
+}
+
 func main() {
+	encodings()
 	identifiers()
 	pub, signer, err := ed25519.GenerateKey(rand.Reader)
 	must(err)
@@ -172,4 +235,5 @@ func main() {
 	must(err)
 	must(modern.CheckSignatureFrom(ca))
 	fmt.Println(modern.RevokedCertificateEntries[0].SerialNumber.Cmp(leaf.SerialNumber))
+	roots(ca, leaf, now)
 }
