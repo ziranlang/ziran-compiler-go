@@ -907,8 +907,8 @@ func (f *fn) param(object types.Object, name string) {
 	}
 	if f.boxed[object] {
 		f.local(object, name)
-		if f.g.callbacks && !pointerless(subst(object.Type(), f.with)) {
-			f.line("go_release(&%s, sizeof %s);", name, name)
+		if t := subst(object.Type(), f.with); f.g.callbacks && !pointerless(t) {
+			f.releaseSlot(name, t)
 		}
 	} else {
 		f.names[object] = name

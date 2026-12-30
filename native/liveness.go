@@ -26,17 +26,20 @@ func (f *fn) temporary(name string, t types.Type) {
 
 func (f *fn) releaseTemps(start int) {
 	for _, temp := range f.temps[start:] {
-		// Clear private headers and pointers with a single typed volatile
-		// assignment. Other slots can have padding or an opaque C type.
-		name, t := temp.name, temp.typ
-		_, slice := under(t).(*types.Slice)
-		if isString(t) || slice || isInterface(t) || (scalar(t) && under(t) != types.Typ[types.UnsafePointer]) {
-			f.line("*(%s volatile *)&%s = %s;", f.g.c(t), name, f.g.zero(t))
-		} else {
-			f.line("go_release(&%s, sizeof %s);", name, name)
-		}
+		f.releaseSlot(temp.name, temp.typ)
 	}
 	f.temps = f.temps[:start]
+}
+
+func (f *fn) releaseSlot(name string, t types.Type) {
+	// Clear private headers and pointers with a single typed volatile
+	// assignment. Other slots can have padding or an opaque C type.
+	_, slice := under(t).(*types.Slice)
+	if isString(t) || slice || isInterface(t) || (scalar(t) && under(t) != types.Typ[types.UnsafePointer]) {
+		f.line("*(%s volatile *)&%s = %s;", f.g.c(t), name, f.g.zero(t))
+	} else {
+		f.line("go_release(&%s, sizeof %s);", name, name)
+	}
 }
 
 func (f *fn) condition(e ast.Expr) string {
@@ -99,7 +102,11 @@ func (f *fn) statements(body *ast.BlockStmt) {
 		sort.Slice(dead[i], func(a, b int) bool { return dead[i][a].Pos() < dead[i][b].Pos() })
 		for _, v := range dead[i] {
 			if name := f.localSlot(v); name != "" {
-				f.line("go_release(&%s, sizeof %s);", name, name)
+				t := subst(v.Type(), f.with)
+				if f.boxed[v] {
+					t = types.NewPointer(t)
+				}
+				f.releaseSlot(name, t)
 			}
 		}
 	}
