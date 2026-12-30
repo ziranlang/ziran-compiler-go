@@ -32,14 +32,17 @@ func (f *fn) releaseTemps(start int) {
 }
 
 func (f *fn) releaseSlot(name string, t types.Type) {
+	f.out = append(f.out, f.g.clearSlot("&"+name, t))
+}
+
+func (g *gen) clearSlot(address string, t types.Type) string {
 	// Clear private headers and pointers with a single typed volatile
 	// assignment. Other slots can have padding or an opaque C type.
 	_, slice := under(t).(*types.Slice)
 	if isString(t) || slice || isInterface(t) || (scalar(t) && under(t) != types.Typ[types.UnsafePointer]) {
-		f.line("*(%s volatile *)&%s = %s;", f.g.c(t), name, f.g.zero(t))
-	} else {
-		f.line("go_release(&%s, sizeof %s);", name, name)
+		return fmt.Sprintf("*(%s volatile *)%s = %s;", g.c(t), address, g.zero(t))
 	}
+	return fmt.Sprintf("go_release(%s, sizeof *%s);", address, address)
 }
 
 func (f *fn) condition(e ast.Expr) string {
@@ -210,7 +213,8 @@ func (g *gen) writeBody(out *strings.Builder, b functionBody) {
 			ret = "return "
 		}
 		fmt.Fprintf(out, "%s {\n  %smove_%s(%s);\n}\n\n", b.head, ret, b.name, strings.Join(args, ", "))
-		fmt.Fprintf(out, "%s {\n  %s p0 = *slot;\n  go_release(slot, sizeof p0);\n%s}\n\n", g.moveHead(b.name, sig), g.c(sig.Params().At(0).Type()), b.body)
+		t := sig.Params().At(0).Type()
+		fmt.Fprintf(out, "%s {\n  %s p0 = *slot;\n  %s\n%s}\n\n", g.moveHead(b.name, sig), g.c(t), g.clearSlot("slot", t), b.body)
 		return
 	}
 	fmt.Fprintf(out, "%s {\n%s}\n\n", b.head, b.body)
