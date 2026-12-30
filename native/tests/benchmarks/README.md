@@ -54,3 +54,44 @@ checked field by field outside the timed region. Other work was running.
 | Plain text | 0.068 | 0.069 | 0.127 | 0.039 | 0.126 | 0.309 |
 | UTF-8 | 0.075 | 0.081 | 0.161 | 0.055 | 0.159 | 0.414 |
 | Escapes | 0.088 | 0.102 | 0.252 | 0.254 | 0.259 | 0.621 |
+
+With `a84f837`, a matching dynamic destination can reuse a decoder generated
+for a direct call. This comparison includes both calls in the same binary.
+The encoder also reserves the minimum output size for an array of records.
+The same 15-run procedure gave these results.
+
+| Input | Go encode | ZX encode | Go decode | ZX decode | Go dynamic | ZX dynamic |
+|---|---:|---:|---:|---:|---:|---:|
+| Plain text | 0.067 | 0.057 | 0.129 | 0.041 | 0.127 | 0.040 |
+| UTF-8 | 0.076 | 0.069 | 0.161 | 0.054 | 0.161 | 0.054 |
+| Escapes | 0.092 | 0.125 | 0.251 | 0.249 | 0.258 | 0.251 |
+
+Escaped encoding took longer in that run. Direct ASCII escaping in `f426923`
+measured 0.116 ms on ZX and 0.099 ms on Go. The Go timings also varied between
+runs, so compare ZX with Go within each run.
+
+Frontend `587d659` reuses quoted bytes across consecutive strings with the
+same storage and length within one call. The first three cases repeat a single
+text value. The fourth appends a different row number to each escaped string.
+Here are the 15-run medians with that additional case.
+
+| Input | Go encode | ZX encode | Go decode | ZX decode | Go dynamic | ZX dynamic |
+|---|---:|---:|---:|---:|---:|---:|
+| Plain text | 0.079 | 0.069 | 0.139 | 0.068 | 0.167 | 0.064 |
+| UTF-8 | 0.083 | 0.082 | 0.173 | 0.087 | 0.177 | 0.088 |
+| Escapes | 0.109 | 0.147 | 0.286 | 0.398 | 0.306 | 0.455 |
+| Distinct escapes | 0.111 | 0.106 | 0.357 | 0.367 | 0.269 | 0.316 |
+
+A longer run with `--json --rounds 41` used the same revision and CPU.
+
+| Input | Go encode | ZX encode | Go decode | ZX decode | Go dynamic | ZX dynamic |
+|---|---:|---:|---:|---:|---:|---:|
+| Plain text | 0.129 | 0.070 | 0.259 | 0.071 | 0.259 | 0.071 |
+| UTF-8 | 0.144 | 0.076 | 0.307 | 0.094 | 0.304 | 0.095 |
+| Escapes | 0.171 | 0.129 | 0.487 | 0.478 | 0.490 | 0.473 |
+| Distinct escapes | 0.162 | 0.100 | 0.489 | 0.495 | 0.479 | 0.477 |
+
+Both runs matched Go's output. Plain and UTF-8 decoding took less time on ZX
+in both runs. The relative timings for escaped text varied. In particular,
+Go's plain decode time nearly doubled between runs. These shared-host samples
+do not establish speed parity on every workload.
