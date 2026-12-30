@@ -62,6 +62,12 @@ Programs that inspect callers or stacks get a source map and one frame chain
 per goroutine. `runtime.Callers` returns portable return PCs. `CallersFrames`
 resolves them to function names and source positions, including `//line`
 directives. Stack dumps omit argument values and native machine addresses.
+`runtime.MemProfile` groups sampled heap blocks by size and allocation stack.
+`runtime.MemProfileRate` defaults to 512 KiB. Set it to one to sample every
+block or zero to stop sampling. The collector counts frees after retaining
+objects queued for finalization. Pointer-free allocations smaller than eight
+bytes can share a 16-byte block. Programs that never read a heap profile omit
+the sampling hooks and tables.
 On collecting hosts, `runtime.SetFinalizer` queues unreachable objects for
 serial processing on a separate goroutine. `runtime.AddCleanup` callbacks can
 be stopped before they are queued. Conservative scanning may keep an object

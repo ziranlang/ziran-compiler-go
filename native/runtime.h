@@ -2877,7 +2877,8 @@ static uint64_t gort_runtime_watch(GoAny obj, GoAny fn, bool cleanup, GoFunc *wo
     return 0; /* Static storage never becomes unreachable. */
   }
   uint32_t delta = (uint32_t)offset - span->start, index = delta / span->size;
-  if (index >= (uint32_t)span->count || (!cleanup && delta % span->size)) {
+  if (index >= (uint32_t)span->count ||
+      (!cleanup && span->class != GO_TINY && delta % span->size)) {
     go_fatal("runtime.SetFinalizer: pointer not at beginning of allocated block");
   }
   uint32_t bucket = (uint32_t)go_mix(offset) & (GO_CALLBACK_BUCKETS - 1);
@@ -2935,6 +2936,7 @@ static void go_mark_callbacks(void) {
   }
   go_drain_marks();
   /* Mark queued finalizers before checking cleanups on the same objects. */
+  GoCallback **batch = go_pending_last ? &go_pending_last->next : &go_pending;
   for (int pass = 0; pass < 2; pass++) {
     for (int i = 0; i < GO_CALLBACK_BUCKETS; i++) {
       GoCallback **at = &go_watchers[i];
@@ -2947,8 +2949,6 @@ static void go_mark_callbacks(void) {
         *at = c->next;
         if (c->cleanup) {
           c->obj = (GoAny){0};
-        } else {
-          go_mark((uintptr_t)c->obj.data);
         }
         c->next = NULL;
         if (go_pending_last) {
@@ -2957,6 +2957,13 @@ static void go_mark_callbacks(void) {
           go_pending = c;
         }
         go_pending_last = c;
+      }
+    }
+    if (!pass) {
+      /* Queue all finalizers sharing a tiny block before marking any of
+       * them. Otherwise the first would prevent its neighbors from running. */
+      for (GoCallback *c = *batch; c; c = c->next) {
+        go_mark((uintptr_t)c->obj.data);
       }
     }
   }
@@ -3394,6 +3401,10 @@ static uint64_t go_random(void) {
   z = (z ^ z >> 27) * 0x94d049bb133111ebull;
   return z ^ z >> 31;
 }
+
+#ifdef GO_HAS_PROFILE
+#include "profile.h"
+#endif
 
 #define gort_os_runtime_rand go_random
 #define gort_math_rand_runtime_rand go_random

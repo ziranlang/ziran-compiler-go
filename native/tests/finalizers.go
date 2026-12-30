@@ -101,7 +101,31 @@ func transfers() {
 	}
 }
 
+// Tiny pointer-free objects may share a block. Each pointer has its own
+// finalizer registration, alignment and contents, even across collections.
+func tinyObjects() {
+	var a [64]*byte
+	var b [64]*uint16
+	var c [64]*uint32
+	for i := range a {
+		a[i], b[i], c[i] = new(byte), new(uint16), new(uint32)
+		if uintptr(unsafe.Pointer(b[i]))%2 != 0 || uintptr(unsafe.Pointer(c[i]))%4 != 0 {
+			panic("unaligned small allocation")
+		}
+		*a[i], *b[i], *c[i] = byte(i+1), uint16(i+300), uint32(i+90000)
+		runtime.SetFinalizer(c[i], func(*uint32) { panic("live tiny object finalized") })
+	}
+	runtime.GC()
+	for i := range a {
+		if *a[i] != byte(i+1) || *b[i] != uint16(i+300) || *c[i] != uint32(i+90000) {
+			panic("overlapping small allocations")
+		}
+		runtime.SetFinalizer(c[i], nil)
+	}
+}
+
 func main() {
+	tinyObjects()
 	transfers()
 	done := make(chan bool)
 	go checkAddresses(done, uintptr(address()), uintptr(address()))

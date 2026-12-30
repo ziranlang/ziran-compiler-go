@@ -8,7 +8,8 @@ enum {
   GO_PAGE = 1 << GO_PAGE_BITS,
   GO_SMALL = 512,   /* Up to here each multiple of 8 bytes is a size of its own. */
   GO_MEDIUM = 8192, /* From here on an object has pages of its own. */
-  GO_CLASSES = GO_SMALL / 8 + 13,
+  GO_TINY = GO_SMALL / 8 + 13, /* Pointer-free objects sharing a 16-byte block. */
+  GO_CLASSES = GO_TINY + 1,
   GO_RUN = 4096, /* How much memory is cleared at once. */
   GO_ARENA = 128 /* Pages that the heap grows by, at least. */
 };
@@ -37,6 +38,11 @@ typedef struct {
 } GoPiece;
 
 static GoRun go_runs[2][GO_CLASSES];
+static GoRun go_tiny;
+#ifdef GO_HAS_PROFILE
+static void go_profile_alloc(uint32_t offset);
+static void go_profile_sweep(void);
+#endif
 static GoSpan *go_spans[2][GO_CLASSES]; /* Those not swept completely. */
 static GoSpan *go_spare_spans;
 static GoSpan **go_pages; /* The span of each page of memory, if any. */
@@ -305,6 +311,7 @@ static void go_collect(void) {
   if (go_heap_fixed || !go_pages) {
     return;
   }
+  go_tiny = (GoRun){0};
   memset(go_runs, 0, sizeof go_runs);
   for (uint32_t page = go_low_page; page < go_high_page; page++) {
     GoSpan *span = go_pages[page];
@@ -319,6 +326,9 @@ static void go_collect(void) {
     return;
   }
   memset(go_spans, 0, sizeof go_spans);
+#ifdef GO_HAS_PROFILE
+  go_profile_sweep();
+#endif
   go_live = 0;
   go_collections++;
   for (uint32_t page = go_high_page; page-- > go_low_page;) {
@@ -400,9 +410,10 @@ static uint32_t go_refill(int64_t size, bool plain) {
     go_total += span->size;
     return span->start;
   }
-  int32_t class = go_class(size);
-  uint32_t rounded =
-      class > GO_SMALL / 8 ? go_medium[class - GO_SMALL / 8 - 1] : (uint32_t)class * 8;
+  int32_t class = plain && size > 0 && size < 8 ? GO_TINY : go_class(size);
+  uint32_t rounded = class == GO_TINY       ? 16
+                     : class > GO_SMALL / 8 ? go_medium[class - GO_SMALL / 8 - 1]
+                                            : (uint32_t)class * 8;
   GoRun *run = &go_runs[plain][class];
   if (run->next + rounded > run->end) {
     GoSpan **spans = &go_spans[plain][class];
@@ -421,7 +432,7 @@ static uint32_t go_refill(int64_t size, bool plain) {
 
 /* Keep the offset until the caller consumes it. Spilled host addresses in
  * the allocator's retired stack frames can otherwise look like live roots. */
-static inline uint32_t go_take_offset(int64_t size, bool plain) {
+static inline uint32_t go_block(int64_t size, bool plain) {
   if ((uint64_t)size - 1 < GO_SMALL) {
     uint32_t class = (uint32_t)(size + 7) >> 3;
     GoRun *run = &go_runs[plain][class];
@@ -432,6 +443,29 @@ static inline uint32_t go_take_offset(int64_t size, bool plain) {
     }
   }
   return go_refill(size, plain);
+}
+
+/* Pack tiny pointer-free allocations on their natural alignment. Interior
+ * pointers retain the whole block, and profiling counts it exactly once.
+ * Drop any unused tail at collection, before a span can be reclaimed. */
+static inline uint32_t go_take_offset(int64_t size, bool plain) {
+  uint32_t offset;
+  if (plain && (uint64_t)size - 1 < 7) {
+    uint32_t bytes = (uint32_t)size, mask = (bytes & -bytes) - 1;
+    offset = (go_tiny.next + mask) & ~mask;
+    if (offset + bytes <= go_tiny.end) {
+      go_tiny.next = offset + bytes;
+      return offset;
+    }
+    offset = go_refill(size, true);
+    go_tiny = (GoRun){offset + bytes, offset + 16};
+  } else {
+    offset = go_block(size, plain);
+  }
+#ifdef GO_HAS_PROFILE
+  go_profile_alloc(offset);
+#endif
+  return offset;
 }
 
 static inline void *go_take(int64_t size, bool plain) {

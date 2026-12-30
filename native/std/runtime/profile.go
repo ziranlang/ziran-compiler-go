@@ -1,0 +1,38 @@
+package runtime
+
+// MemProfileRate is the mean byte interval between samples. A rate of one
+// records every heap block. Zero disables new samples.
+var MemProfileRate = 512 * 1024
+
+// MemProfileRecord is the cumulative allocation history of one block size
+// and call stack. The native reader in profile.h mirrors this layout.
+type MemProfileRecord struct {
+	AllocBytes, FreeBytes     int64
+	AllocObjects, FreeObjects int64
+	Stack0                    [32]uintptr
+}
+
+func (r *MemProfileRecord) InUseBytes() int64   { return r.AllocBytes - r.FreeBytes }
+func (r *MemProfileRecord) InUseObjects() int64 { return r.AllocObjects - r.FreeObjects }
+func (r *MemProfileRecord) Stack() []uintptr {
+	stack := r.Stack0[:]
+	for i, pc := range stack {
+		if pc == 0 {
+			return stack[:i]
+		}
+	}
+	return stack
+}
+
+func readProfile(first *MemProfileRecord, room int, all bool) int
+
+// MemProfile reports how many records are needed, copying them only if p
+// has room for all of them. inuseZero includes sites with no live blocks.
+func MemProfile(p []MemProfileRecord, inuseZero bool) (n int, ok bool) {
+	var first *MemProfileRecord
+	if len(p) > 0 {
+		first = &p[0]
+	}
+	n = readProfile(first, len(p), inuseZero)
+	return n, n <= len(p)
+}

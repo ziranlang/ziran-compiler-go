@@ -341,7 +341,7 @@ func run() (err error) {
 		return err
 	}
 	text := string(header)
-	for _, name := range []string{"heap.h", "netpoll.h", "json.h"} {
+	for _, name := range []string{"heap.h", "netpoll.h", "json.h", "profile.h"} {
 		part, err := os.ReadFile(filepath.Join(*root, name))
 		if err != nil {
 			return err

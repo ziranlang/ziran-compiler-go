@@ -1,8 +1,6 @@
-finprofiled.go
 fixedbugs/issue38093.go
 fixedbugs/issue56990.go
 fixedbugs/issue73748a.go
 fixedbugs/issue73748b.go
 fixedbugs/issue9321.go
-heapsampling.go
 recover4.go

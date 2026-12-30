@@ -138,5 +138,3 @@ func ReadMemStats(m *MemStats) {
 	*m = MemStats{Alloc: used, HeapAlloc: used, HeapInuse: used, TotalAlloc: heap(1), Sys: size, HeapSys: size,
 		HeapIdle: size - min(size, used), NextGC: heap(3), NumGC: uint32(heap(4))}
 }
-
-var MemProfileRate int

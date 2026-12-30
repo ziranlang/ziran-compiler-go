@@ -244,8 +244,8 @@ func generate(p *program, main *pkg, header string, sources *sourceMap, callback
 		return ok && len(g.instances[fn]) != 0
 	}
 	used := func(name string) bool { return reached("runtime", name) }
-	// Only programs reaching the stack API need a frame chain and source map.
-	trace := used("tracePCs") || used("traceInfo") || used("traceStack")
+	// Stack inspection and allocation profiles need a frame chain and source map.
+	trace := used("tracePCs") || used("traceInfo") || used("traceStack") || used("readProfile")
 	if sources == nil && trace || !callbacks && used("watch") {
 		if trace {
 			sources = newSourceMap()
@@ -254,6 +254,9 @@ func generate(p *program, main *pkg, header string, sources *sourceMap, callback
 	}
 	if sources != nil {
 		header = fmt.Sprintf("#define GO_SITE_COUNT %d\n", len(sources.sites)) + header
+	}
+	if used("readProfile") {
+		header = "#define GO_HAS_PROFILE 1\n" + header
 	}
 	if used("watch") || used("unwatch") {
 		header = "#define GO_HAS_CALLBACKS 1\n" + header
@@ -467,6 +470,12 @@ func (g *gen) functionAt(object *types.Func, with map[*types.TypeParam]types.Typ
 		case "invoke":
 			g.reflectCalls = true
 		}
+	}
+	if qualified(object) == "runtime.readProfile" {
+		// Allocation sampling reads the Go variable even if the program never
+		// names it. Retain its initializer along with the profiler.
+		rate := g.global(object.Pkg().Scope().Lookup("MemProfileRate").(*types.Var))
+		fmt.Fprintf(&g.code, "static int64_t go_profile_rate(void) { return %s; }\n", rate)
 	}
 	decl := g.declared[object]
 	if decl == nil {
