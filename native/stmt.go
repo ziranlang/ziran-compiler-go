@@ -23,7 +23,13 @@ func (f *fn) braces(list []ast.Stmt) {
 }
 
 func (f *fn) stmt(s ast.Stmt) {
-	f.traceAt(s.Pos())
+	// Blocks have no executable code of their own. conditional records
+	// both the initializer and the condition at their actual locations.
+	switch s.(type) {
+	case *ast.EmptyStmt, *ast.BlockStmt, *ast.IfStmt:
+	default:
+		f.traceAt(s.Pos())
+	}
 	if f.g.callbacks {
 		switch s.(type) {
 		case *ast.AssignStmt, *ast.DeclStmt, *ast.IncDecStmt, *ast.ExprStmt, *ast.SendStmt, *ast.GoStmt:
