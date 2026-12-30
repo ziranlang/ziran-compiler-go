@@ -6,6 +6,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 COMPILER = ROOT.parents[1]
 NAME = "go"
+DISPLAY_NAME = "Go"
+SOURCE_ENDINGS = (".go",)
+MULTI_FILE = True
 CORE_CONTRACT = 2
 MAKE_PREFIX = "GO_FRONTEND"
 ARCHIVE = "libziran-go.a"
