@@ -242,6 +242,36 @@ static Text adapter_call(Parser *p, Text path, Text member) {
   return format(p, "$lib%zu(%s)", i, args);
 }
 
+/* Each adapter declares which shared C99 modules it needs. Preserve import
+ * order across files so an image has a single instance of each provider. */
+static void library_imports(Parser *p, Text root) {
+  static const struct {
+    unsigned uses;
+    Text alias, path;
+  } modules[] = {{CLOCK, "clock", "time/clock.c"},
+                 {CLOCK, "civil", "time/instants.c"},
+                 {STDIO, "stdio", "process/streams.c"},
+                 {JSON_IO, "json", "json/reader.c"},
+                 {RUNTIME, "inspect", "process/inspection.c"},
+                 {OS_INFO, "system", "process/system.c"},
+                 {SPECIAL, "math", "math/special.c"}};
+
+  for (size_t i = 0; i < sizeof modules / sizeof *modules; i++) {
+    unsigned uses = modules[i].uses;
+    if ((p->libraries & uses) != uses) {
+      continue;
+    }
+    if (!root || !*root) {
+      root = getenv("ZIRAN_ROOT");
+      if (!root || !*root) {
+        fail(p, "library imports require ZIRAN_ROOT");
+      }
+    }
+    emit(p, format(p, "import * as $%s from '%s/modules/%s';\n", modules[i].alias, root,
+                   modules[i].path));
+  }
+}
+
 static void library_helpers(Parser *p) {
   if ((p->libraries & POINTERS) || (p->libraries & FINALIZERS) == FINALIZERS) {
     emit(p, "function $pointer(cell:any):any{return "

@@ -1201,42 +1201,7 @@ static Node *go_parse(Frontend *frontend, Source *src, const char **paths, size_
   if (!p->main) {
     fail(p, "missing main function");
   }
-  if ((p->libraries & OS_INFO) == OS_INFO || (p->libraries & JSON_IO) == JSON_IO ||
-      (p->libraries & STDIO) == STDIO || (p->libraries & SPECIAL) ||
-      (p->libraries & CLOCK) == CLOCK) {
-    Text root = frontend->compiler_root;
-    if (!root || !*root) {
-      root = getenv("ZIRAN_ROOT");
-    }
-    if (!root || !*root) {
-      fail(p, "library imports require ZIRAN_ROOT");
-    }
-    if ((p->libraries & CLOCK) == CLOCK) {
-      emit(p, format(p,
-                     "import * as $clock from '%s/modules/time/clock.c';\nimport * as "
-                     "$civil from '%s/modules/time/instants.c';\n",
-                     root, root));
-    }
-    if ((p->libraries & STDIO) == STDIO) {
-      emit(p, format(p, "import * as $stdio from '%s/modules/process/streams.c';\n",
-                     root));
-    }
-    if ((p->libraries & JSON_IO) == JSON_IO) {
-      emit(p, format(p, "import * as $json from '%s/modules/json/reader.c';\n", root));
-    }
-    if (p->runtime) {
-      emit(p,
-           format(p, "import * as $inspect from '%s/modules/process/inspection.c';\n",
-                  root));
-    }
-    if ((p->libraries & OS_INFO) == OS_INFO) {
-      emit(p, format(p, "import * as $system from '%s/modules/process/system.c';\n",
-                     root));
-    }
-    if (p->libraries & SPECIAL) {
-      emit(p, format(p, "import * as $math from '%s/modules/math/special.c';\n", root));
-    }
-  }
+  library_imports(p, frontend->compiler_root);
   library_helpers(p);
   if (p->collections) {
     collection_helpers(p);
