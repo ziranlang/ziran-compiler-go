@@ -36,7 +36,7 @@ const listTags = "purego,math_big_pure_go,timetzdata"
 
 type listed struct {
 	ImportPath, Dir, Name string
-	GoFiles               []string
+	GoFiles, EmbedFiles   []string
 	ImportMap             map[string]string
 	Standard              bool
 	Error                 *struct{ Err string }
@@ -44,10 +44,11 @@ type listed struct {
 
 type pkg struct {
 	listed
-	files []*ast.File
-	types *types.Package
-	info  *types.Info
-	wrong []types.Error
+	files  []*ast.File
+	types  *types.Package
+	info   *types.Info
+	wrong  []types.Error
+	embeds map[*types.Var][]embedEntry
 }
 
 type program struct {
@@ -64,7 +65,7 @@ type failure struct {
 }
 
 func list(dir string, args []string) ([]listed, error) {
-	command := exec.Command("go", append([]string{"list", "-deps", "-json=ImportPath,Dir,Name,GoFiles,ImportMap,Standard,Error", "-tags", listTags}, args...)...)
+	command := exec.Command("go", append([]string{"list", "-deps", "-json=ImportPath,Dir,Name,GoFiles,EmbedFiles,ImportMap,Standard,Error", "-tags", listTags}, args...)...)
 	command.Dir = dir
 	command.Env = append(os.Environ(), listEnv...)
 	var problems bytes.Buffer
@@ -348,6 +349,9 @@ func (p *program) check(path string) (*types.Package, error) {
 		if err := checkIncomplete(p.fset, item); err != nil {
 			return nil, err
 		}
+	}
+	if err := p.checkEmbeds(item); err != nil {
+		return nil, err
 	}
 	item.types = checked
 	p.order = append(p.order, item)

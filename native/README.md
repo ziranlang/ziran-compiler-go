@@ -14,6 +14,9 @@ go build -o gonative .
 
 - `main.go` loads packages with `go list` and type-checks them. Go's standard
   library compiles from the source in the installed toolchain.
+- `embed.go` uses the files selected by `go list` for `//go:embed`. Strings,
+  writable byte slices and the sorted `embed.FS` directory tree are stored
+  in the image before package initialization.
 - `types.go`, `gen.go`, `stmt.go`, `expr.go` and `call.go` lower functions on
   demand from `main`. A construct without a lowering is an error only when the
   program can reach it.

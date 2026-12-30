@@ -940,7 +940,11 @@ func (g *gen) global(v *types.Var) string {
 	g.serial++
 	name := fmt.Sprintf("g_%s_%d", mangle(v.Name()), g.serial)
 	g.globals[v] = name
-	fmt.Fprintf(&g.data, "static %s %s;\n", g.c(v.Type()), name)
+	if home := g.home[v.Pkg()]; home != nil && home.embeds[v] != nil {
+		g.embedGlobal(v, name, home.embeds[v])
+	} else {
+		fmt.Fprintf(&g.data, "static %s %s;\n", g.c(v.Type()), name)
+	}
 	return name
 }
 
