@@ -108,3 +108,13 @@ func Truncate(path string, size int64) error {
 	_, err := check(truncate(path, size))
 	return err
 }
+
+func fchdir(fd int) int
+func fchmod(fd int, mode uint32) int
+func fchown(fd, uid, gid int) int
+func ftruncate(fd int, size int64) int
+
+func Fchdir(fd int) error                { _, err := check(fchdir(fd)); return err }
+func Fchmod(fd int, mode uint32) error   { _, err := check(fchmod(fd, mode)); return err }
+func Fchown(fd, uid, gid int) error      { _, err := check(fchown(fd, uid, gid)); return err }
+func Ftruncate(fd int, size int64) error { _, err := check(ftruncate(fd, size)); return err }

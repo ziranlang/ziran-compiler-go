@@ -1721,11 +1721,22 @@ static int64_t gort_syscall_splice(int64_t in, int64_t *from, int64_t out, int64
 #define gort_syscall_truncate(path, size)                                              \
   go_or_error(truncate(go_c_path(path), (off_t)(size)))
 
-static int64_t gort_syscall_utimesNano(GoString path, int64_t asec, int64_t ans,
-                                       int64_t msec, int64_t mns) {
+#define gort_syscall_fchdir(fd) go_or_error(fchdir((int)(fd)))
+#define gort_syscall_fchmod(fd, mode) go_or_error(fchmod((int)(fd), (mode_t)(mode)))
+#define gort_syscall_fchown(fd, uid, gid)                                              \
+  go_or_error(fchown((int)(fd), (uid_t)(uid), (gid_t)(gid)))
+#define gort_syscall_ftruncate(fd, size) go_or_error(ftruncate((int)(fd), (off_t)(size)))
+
+static int64_t gort_internal_syscall_unix_setTimesAt(int64_t fd, GoString path,
+                                                     int64_t asec, int64_t ans,
+                                                     int64_t msec, int64_t mns,
+                                                     int64_t flags, int now) {
   struct timespec times[2] = {{asec, ans}, {msec, mns}};
-  return go_or_error(utimensat(AT_FDCWD, go_c_path(path), times, 0));
+  return go_or_error(utimensat((int)fd, go_c_path(path), now ? NULL : times, (int)flags));
 }
+
+#define gort_syscall_utimesNano(path, asec, ans, msec, mns)                            \
+  gort_internal_syscall_unix_setTimesAt(AT_FDCWD, path, asec, ans, msec, mns, 0, 0)
 
 #define gort_syscall_unlinkAt gort_internal_syscall_unix_unlinkAt
 #define gort_internal_syscall_unix_unlinkAt(fd, path, flags)                           \

@@ -80,3 +80,18 @@ func Symlinkat(target string, fd int, name string) error {
 	}
 	return status(symlinkAt(target, fd, name))
 }
+
+func Fchownat(fd int, name string, uid, gid, flags int) error {
+	return syscall.Fchownat(fd, name, uid, gid, flags)
+}
+
+func setTimesAt(fd int, name string, asec, ans, msec, mns int64, flags int, now bool) int
+func Utimensat(fd int, name string, ts *[2]syscall.Timespec, flags int) error {
+	if invalid(name) {
+		return syscall.EINVAL
+	}
+	if ts == nil {
+		return status(setTimesAt(fd, name, 0, 0, 0, 0, flags, true))
+	}
+	return status(setTimesAt(fd, name, ts[0].Sec, ts[0].Nsec, ts[1].Sec, ts[1].Nsec, flags, false))
+}

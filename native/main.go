@@ -239,7 +239,7 @@ func (p *program) check(path string) (*types.Package, error) {
 					}
 				}
 			}
-			if item.Standard && path == "internal/syscall/unix" && (name == "at.go" || name == "fchmodat_linux.go") {
+			if item.Standard && path == "internal/syscall/unix" && (name == "at.go" || name == "fchmodat_linux.go" || name == "utimes.go") {
 				continue
 			}
 			if !filepath.IsAbs(name) {

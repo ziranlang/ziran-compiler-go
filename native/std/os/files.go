@@ -97,6 +97,43 @@ func (f *File) Sync() error {
 	return nil
 }
 
+// Only expose the operation being copied. Otherwise io.Copy can dispatch
+// straight back to the same ReadFrom or WriteTo method.
+func (f *File) ReadFrom(r io.Reader) (int64, error) {
+	if err := f.check("write"); err != nil {
+		return 0, err
+	}
+	return io.Copy(struct{ io.Writer }{f}, r)
+}
+
+func (f *File) WriteTo(w io.Writer) (int64, error) {
+	if err := f.check("read"); err != nil {
+		return 0, err
+	}
+	return io.Copy(w, struct{ io.Reader }{f})
+}
+
+func (f *File) descriptorOp(op string, call func(int) error) error {
+	if err := f.check(op); err != nil {
+		return err
+	}
+	return f.wrapErr(op, ignoringEINTR(func() error { return call(f.pfd.fd) }))
+}
+
+func (f *File) Chdir() error { return f.descriptorOp("chdir", syscall.Fchdir) }
+
+func (f *File) Chmod(mode FileMode) error {
+	return f.descriptorOp("chmod", func(fd int) error { return syscall.Fchmod(fd, syscallMode(mode)) })
+}
+
+func (f *File) Chown(uid, gid int) error {
+	return f.descriptorOp("chown", func(fd int) error { return syscall.Fchown(fd, uid, gid) })
+}
+
+func (f *File) Truncate(size int64) error {
+	return f.descriptorOp("truncate", func(fd int) error { return syscall.Ftruncate(fd, size) })
+}
+
 func ReadFile(name string) ([]byte, error) {
 	f, err := Open(name)
 	if err != nil {

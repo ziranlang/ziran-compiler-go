@@ -54,6 +54,11 @@ func child() {
 	data, err := io.ReadAll(r)
 	println(string(data), err == nil, r.Close() == nil, state.Pid() == p.Pid, state.ExitCode(), state.Success(), state.Exited())
 	println(state.SysUsage().(*syscall.Rusage).Minflt > 0, state.UserTime() >= 0, state.SystemTime() >= 0)
+	status := state.Sys().(syscall.WaitStatus)
+	println(status.Exited(), status.ExitStatus(), p.Kill() == os.ErrProcessDone)
+	// WithHandle must never expose a handle after Wait, including on PID-only systems.
+	err = p.WithHandle(func(uintptr) { panic("handle after Wait") })
+	println(err == os.ErrProcessDone || err == os.ErrNoHandle)
 	_, err = p.Wait()
 	println(err != nil, p.Signal(syscall.Signal(0)) == os.ErrProcessDone)
 	_, err = os.StartProcess("/missing-ziran-test-process", []string{"none"}, &os.ProcAttr{})
