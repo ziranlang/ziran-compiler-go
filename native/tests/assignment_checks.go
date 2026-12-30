@@ -11,7 +11,14 @@ func trap(f func()) { defer func() { fmt.Println(recover()) }(); f() }
 //go:noinline
 func invoke(c interface{ Count() int }) { c.Count() }
 
+func filled() (int, any, int, int) {
+	var n int
+	next := func() int { n++; return n }
+	return n, (n), next(), next()
+}
+
 func main() {
+	fmt.Println(filled())
 	var p *counter
 	var c interface{ Count() int } = p
 	trap(func() { invoke(c) })

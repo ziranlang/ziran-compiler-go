@@ -517,13 +517,27 @@ func (f *fn) returns(s *ast.ReturnStmt) {
 			values[i] = f.convert(values[i], from.At(i).Type(), results.At(i).Type())
 		}
 	default:
+		// Match gc's order for return v, fill(&v). Calls run in source
+		// order before a bare variable is read, including for interface boxing.
 		for i, e := range s.Results {
+			if id, ok := ast.Unparen(e).(*ast.Ident); ok && i+1 < len(s.Results) {
+				if _, variable := f.info.Uses[id].(*types.Var); variable {
+					values = append(values, "")
+					continue
+				}
+			}
 			before := len(f.out)
 			value := f.convert(f.expr(e), f.t(e), results.At(i).Type())
 			if len(f.out) > before {
 				f.hold(before, values, func(i int) types.Type { return results.At(i).Type() })
 			}
 			values = append(values, value)
+		}
+		for i, value := range values {
+			if value == "" {
+				e := s.Results[i]
+				values[i] = f.convert(f.expr(e), f.t(e), results.At(i).Type())
+			}
 		}
 	}
 	f.finish(values, len(s.Results) == 0 && f.named)
