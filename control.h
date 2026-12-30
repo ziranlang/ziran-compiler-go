@@ -71,14 +71,14 @@ static void type_switch(Parser *p) {
   need(p, "type");
   need(p, ")");
   need(p, "{");
-  emit(p, format(p, "{const $value:any=%s;switch(typeof $value){", value));
+  emit(p, format(p, "{const $value:any=%s;switch($dynamicType($value)){", value));
   p->switches++;
   while (!take(p, "}")) {
     if (take(p, "default")) {
       emit(p, "default:{");
     } else {
       need(p, "case");
-      Text kind = type(p);
+      Text kind = assertion_type(p);
       emit(p, format(p, "case '%s':{", kind));
     }
     need(p, ":");

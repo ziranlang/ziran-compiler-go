@@ -67,13 +67,31 @@ static void imports(Parser *p) {
   }
 }
 
+/* Unlike a declaration, an interface check needs the named token type. */
+static Text assertion_type(Parser *p) {
+  GoImport *pkg = imported(p, p->tok->text);
+  if (pkg && same(pkg->path, "encoding/json") && same(p->tok->next->text, ".") &&
+      word(p->tok->next->next->text, "Delim Number")) {
+    Text member = p->tok->next->next->text;
+    type(p);
+    return format(p, "json.%s", member);
+  }
+  return type(p);
+}
+
 static Text imported_type(Parser *p) {
   GoImport *i = imported(p, p->tok->text);
   if (!i || !same(p->tok->next->text, ".")) {
     return NULL;
   }
   Text member = p->tok->next->next->text;
-  if ((same(i->path, "log") && same(member, "Logger")) ||
+  if (same(i->path, "encoding/json") && same(member, "Number")) {
+    p->libraries |= FLOAT_TEXT;
+    p->collections = 1;
+  }
+  if ((same(i->path, "encoding/json") &&
+       word(member, "Token Decoder Encoder Number Delim")) ||
+      (same(i->path, "log") && same(member, "Logger")) ||
       (same(i->path, "runtime") &&
        word(member, "Frame Frames Func StackRecord MemProfileRecord BlockProfileRecord "
                     "MemStats Cleanup")) ||

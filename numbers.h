@@ -3,13 +3,13 @@ typedef struct NumericBinding NumericBinding;
 
 struct NumericBinding {
   Text id;
-  int floating;
+  int floating, empty_interface;
   NumericBinding *outer;
 };
 
 static void numeric_bind(Parser *p, Text id, int floating) {
   NumericBinding *b = source_alloc(p->src->arena, sizeof *b);
-  *b = (NumericBinding){id, floating, p->numbers};
+  *b = (NumericBinding){id, floating, 0, p->numbers};
   p->numbers = b;
 }
 

@@ -33,6 +33,7 @@ static Text nested_type(Parser *p) {
 }
 
 static Text imported_type(Parser *p);
+static Text assertion_type(Parser *p);
 
 static Text type(Parser *p) {
   Text external = imported_type(p);
@@ -234,7 +235,7 @@ static Text postfix(Parser *p, Text value) {
   while (1) {
     if (take(p, ".")) {
       if (take(p, "(")) {
-        Text kind = type(p);
+        Text kind = assertion_type(p);
         need(p, ")");
         value = format(p, "$assert(%s,'%s')", value, kind);
       } else {

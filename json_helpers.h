@@ -1,3 +1,5 @@
+#include "json_stream.h"
+
 /* Keep number spellings and quoted whitespace when formatting existing JSON. */
 static void json_helpers(Parser *p) {
   emit(p,
@@ -18,7 +20,10 @@ static void json_helpers(Parser *p) {
        "'null';if(typeof v==='string')return $jsonQuote(v,html);if(typeof "
        "v==='boolean')return String(v);if(typeof "
        "v==='number'){if(v!==v||Math.abs(v)===Infinity)throw 'non-finite "
-       "number';return v===0&&1/v<0?'-0':String(v);}if(v.get)return "
+       "number';return v===0&&1/v<0?'-0':String(v);}"
+       "if(v.$kind==='json.Number'){const text=v.$go_String()||'0';"
+       "if(!$jsonNumberValid(text))throw 'invalid number literal';return text;}"
+       "if(v.get)return "
        "$jsonText(v.get(),html,seen);if(seen.indexOf(v)>=0)throw 'cyclic "
        "value';seen.push(v);const parts:any[]=[];let out='';if(v.dict){const "
        "keys=v.keysList.slice(0);keys.sort((a:any,b:any)=>String(a)<String(b)?-1:"
@@ -62,7 +67,13 @@ static void json_helpers(Parser *p) {
        "function $jsonPairs(pairs:any[]):any{const obj=$dict([],null,0);for(let "
        "i=0;i<pairs.length;i++)$store(obj,pairs[i][0],pairs[i][1]);return obj;}"
        "function "
-       "$jsonAssign(v:any,current:any):any{if(v===null){if(current===null)return "
+       "$jsonAssign(v:any,current:any):any{if(current!==null&&current.nilFlag&&current."
+       "dict===undefined)current=null;"
+       "if(current!==null&&current.$kind==='json.Number'&&typeof v==='string'){"
+       "if(!$jsonNumberValid(v))throw 'invalid number literal';return $jsonNumber(v);}"
+       "if(v!==null&&v.$kind==='json.Number'){if(current===null||current.$kind==='json."
+       "Number')return v;v=Number(v.$go_String());}"
+       "if(v===null){if(current===null)return "
        "$none();if(current.dict)return "
        "$nil($dict([],current.zero,0));if(current.dict===false)return "
        "$nil($array([],0,0,current.zero));return current;}if(typeof "
@@ -76,23 +87,10 @@ static void json_helpers(Parser *p) {
        "z=current===null?null:current.zero;const a:any[]=[];for(let "
        "i=0;i<v.length;i++)a.push($jsonAssign(v[i],z));return $array(a,null,null,z);}"
        "function $unmarshal(text:string,dst:any):any{const "
-       "r=$json.read(text,{onObject:$jsonPairs});if(!r.ok)return "
-       "$error(r.code,[]);if(!dst.set)return $error('expected "
-       "pointer',[]);try{dst.set($jsonAssign(r.value,dst.get()));return "
+       "r=$jsonRead(text,$jsonNumberTarget(dst));if(!r.ok)return "
+       "$error(r.code,[]);return $jsonSet(dst,r.value);}"
+       "function $jsonSet(dst:any,value:any):any{if(!dst.set)return $error('expected "
+       "pointer',[]);try{dst.set($jsonAssign(value,dst.dynamic?null:dst.get()));return "
        "$none();}catch(e){return $error(String(e),[]);}}");
-  emit(p,
-       "function $jsonDecoder(reader:any):any{let pending=-1;const "
-       "byte=$array([0],1,1,0);const read=()=>{if(pending>=0){const "
-       "n=pending;pending=-1;return n;}const r=reader.$go_Read(byte);if(r[0])return "
-       "byte.data[0];if(!$ended(r[1]))throw r[1];return -1;};return "
-       "{$go_Decode:(dst:any)=>{const data:any[]=[];let quoted=false;let "
-       "slash=false;let depth=0;try{while(true){const "
-       "n=read();if(n<0)break;if(!quoted&&depth===0){if($jsonSpace(String.fromCharCode("
-       "n))){if(data.length)break;continue;}if(data.length&&(n===34||n===91||n===123)){"
-       "pending=n;break;}}data.push(n);if(quoted){if(slash)slash=false;else "
-       "if(n===92)slash=true;else if(n===34){quoted=false;if(!depth)break;}}else "
-       "if(n===34)quoted=true;else if(n===123||n===91)depth++;else "
-       "if(n===125||n===93){depth--;if(depth<=0)break;}}}catch(e){return "
-       "e;}if(!data.length)return $eof();return "
-       "$unmarshal($string($array(data,null,null,0)),dst);}};}");
+  json_stream_helpers(p);
 }

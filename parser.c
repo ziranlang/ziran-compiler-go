@@ -356,6 +356,16 @@ static Text primary(Parser *p) {
   }
   if (take(p, "&")) {
     Text ref = id(p);
+    /* An interface variable can change concrete type on every decode. */
+    for (NumericBinding *b = p->numbers; b; b = b->outer) {
+      if (same(ref, b->id)) {
+        if (b->empty_interface) {
+          return format(p, "({dynamic:true,get:()=>%s,set:(v:any)=>{%s=v;}})", ref,
+                        ref);
+        }
+        break;
+      }
+    }
     return format(p, "({get:()=>%s,set:(v:any)=>{%s=v;}})", ref, ref);
   }
   if (take(p, "*")) {
@@ -514,6 +524,7 @@ static Text expression(Parser *p, int min) {
 static Text declaration(Parser *p, int constant) {
   Text target = id(p);
   int floating = at(p, "float64");
+  int empty_interface = at(p, "any");
   Text zero = NULL, kind = NULL;
   if (at(p, "map")) {
     p->collections = 1;
@@ -529,6 +540,11 @@ static Text declaration(Parser *p, int constant) {
              : format(p, "$nil($array([],0,0,%s))", z);
   } else if (!at(p, "=")) {
     GoImport *pkg = imported(p, p->tok->text);
+    if (pkg && same(pkg->path, "encoding/json") && same(p->tok->next->text, ".") &&
+        same(p->tok->next->next->text, "Number")) {
+      p->libraries |= JSON_IO;
+      zero = "$jsonNumber('')";
+    }
     if (pkg && same(pkg->path, "sync") && same(p->tok->next->text, ".") &&
         same(p->tok->next->next->text, "Mutex")) {
       p->channels = 1;
@@ -547,7 +563,7 @@ static Text declaration(Parser *p, int constant) {
     if (record && record->record) {
       zero = format(p, "({$kind:'%s'} as any)", record->name);
     }
-    if (at(p, "error")) {
+    if (at(p, "error") || at(p, "any")) {
       zero = "({nilFlag:true})";
     }
     kind = type(p);
@@ -565,6 +581,7 @@ static Text declaration(Parser *p, int constant) {
                                    : "\"\"";
   }
   numeric_bind(p, target, kind ? floating : p->floating);
+  p->numbers->empty_interface = empty_interface;
   return format(p, "%s %s%s%s=%s", constant ? "const" : "let", target, kind ? ":" : "",
                 kind ? kind : "", init);
 }
@@ -1217,8 +1234,11 @@ static Node *go_parse(Frontend *frontend, Source *src, const char **paths, size_
   if (p->channels) {
     channel_helpers(p);
   }
-  emit(p, "function $assert(v:any,t:string):any{if(typeof v!==t)throw 'interface "
-          "conversion failed';return v;}");
+  emit(p,
+       "function $dynamicType(v:any):string{return v!==null&&typeof "
+       "v==='object'&&v.$kind?v.$kind:typeof v;}"
+       "function $assert(v:any,t:string):any{if($dynamicType(v)!==t)throw 'interface "
+       "conversion failed';return v;}");
   emit(p, "function $quot(x:number,y:number,rem:boolean):number{if(y===0)throw "
           "'integer divide by zero';return rem?x%y:Math.trunc(x/y);}\n");
   emit(p, "let $pending:any=null;function $panic(value:any):never{throw "

@@ -23,6 +23,8 @@
      "return {bits:a?1024:0,mask:1024};"},
     {"encoding/json", "UnmarshalArrayFromAnyLength", 1, JSON_OPTIONS,
      "return {bits:a?2048:0,mask:2048};"},
+    {"encoding/json", "Number", 1, JSON_IO | FLOAT_TEXT, "return $jsonNumber(a);"},
+    {"encoding/json", "Delim", 1, JSON_IO, "return $jsonDelim(a);"},
     {"encoding/json", "Valid", 1, JSON_IO, "return $json.read($string(a)).ok;"},
     {"encoding/json", "Marshal", 1, JSON_IO, "return $marshal(a,true,'','');"},
     {"encoding/json", "MarshalIndent", 3, JSON_IO, "return $marshal(a,true,b,c);"},

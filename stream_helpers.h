@@ -7,7 +7,7 @@ static void stream_helpers(Parser *p) {
        "function $ended(e:any):boolean{return !e.nilFlag&&e.$go_Error()==='EOF';}"
        "function $readAt(src:any,dst:any,off:number,exact:boolean):any{if(off<0)return "
        "[0,$error('negative offset',[])];if(off>=src.length)return [0,$eof()];const "
-       "n=$copy(dst,$part(src,off,null,null));return "
+       "n=$copy(dst,$part(src,off,Math.min(src.length,off+dst.length),null));return "
        "[n,exact&&n<dst.length?$eof():$none()];}"
        "function $reader(src:any):any{let i=0;return "
        "{unreadByte:()=>{i--;},$go_Len:()=>Math.max(0,src.length-i),$go_Size:()=>src."
