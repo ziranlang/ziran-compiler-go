@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"go/types"
 	"reflect"
@@ -194,8 +195,13 @@ func (g *gen) jsonCall(fn *types.Func, original string, t types.Type) string {
 			put("false")
 			emit("  }")
 		} else {
+			textField := info&types.IsString != 0
+			if textField {
+				g.jsonASCII()
+				emit("  if (!go_json_ascii(&b, %s, go_json_escapes)) {", value)
+			}
 			emit("  %s dst = {b.p,b.n,b.c};", bytes)
-			if info&types.IsString != 0 {
+			if textField {
 				quoteFn := g.function(wire.types.Scope().Lookup("AppendQuote").(*types.Func), nil)
 				flags := g.global(opts.types.Scope().Lookup("DefaultOptionsV1").(*types.Var))
 				emit("  %s text = {(uint8_t *)%s.p,%s.n,%s.n};", bytes, value, value, value)
@@ -211,6 +217,9 @@ func (g *gen) jsonCall(fn *types.Func, original string, t types.Type) string {
 				emit("  dst = %s(dst, %s, 10);", number, value)
 			}
 			emit("  b = (GoBytes){dst.p,dst.n,dst.c};")
+			if textField {
+				emit("  }")
+			}
 		}
 		if isList {
 			emit("  }")
@@ -228,6 +237,27 @@ func (g *gen) jsonCall(fn *types.Func, original string, t types.Type) string {
 	emit("  return (%s){(%s){b.p,b.n,b.c}, (GoAny){0}};\n}", result, bytes)
 	g.code.WriteString(out.String())
 	return name
+}
+
+// Derive the escape table from Go's encoder. A zero entry means the byte
+// passes through unchanged. Each escape is either two or six bytes long.
+func (g *gen) jsonASCII() {
+	const name = "go_json_ascii"
+	if g.jsonCalls[name] != "" {
+		return
+	}
+	g.jsonCalls[name] = name
+	var escapes [128]byte
+	for i := range escapes {
+		b, err := json.Marshal(string(rune(i)))
+		if err != nil {
+			panic(err)
+		}
+		if len(b) > 3 {
+			escapes[i] = b[2]
+		}
+	}
+	fmt.Fprintf(&g.data, "static const char go_json_escapes[] = %s;\n", quote(string(escapes[:])))
 }
 
 // jsonQuoted keeps the record scanner active across string escapes and

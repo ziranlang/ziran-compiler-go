@@ -26,6 +26,7 @@ type Options struct {
 }
 
 func main() {
+	checkASCII()
 	checkDynamic()
 	checkDecode()
 	checkQuoted()
@@ -142,4 +143,24 @@ func checkDynamic() {
 	fmt.Println(decodeInto(raw, &other), other[0].Key)
 	var nilRows *[]Entry
 	fmt.Println(decodeInto(raw, nilRows) != nil, decodeInto(raw, nil) != nil)
+}
+
+func checkASCII() {
+	type row struct{ Text string }
+	rows := make([]row, 256)
+	for i := range rows {
+		rows[i].Text = string(rune(i % 128))
+	}
+	rows[129].Text = "before\n水after"
+	rows[130].Text = "<\xff>"
+	encoded, err := json.Marshal(rows)
+	if err != nil {
+		panic(err)
+	}
+	var dynamic any = rows
+	want, err := json.Marshal(dynamic)
+	if err != nil || string(encoded) != string(want) {
+		panic("ASCII escaping")
+	}
+	fmt.Println(len(encoded))
 }

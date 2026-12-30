@@ -1,5 +1,5 @@
 /* Helpers for statically typed encoding/json calls. Keep structural bytes
- * together and leave character escaping and number formatting to Go. */
+ * together and use Go's escape table and number formatting. */
 static void go_json_append(GoBytes *b, const char *text, int64_t n) {
   if (n > b->c - b->n) {
     int64_t room = b->c ? 2 * b->c : 128;
@@ -14,6 +14,40 @@ static void go_json_append(GoBytes *b, const char *text, int64_t n) {
   }
   go_copy(b->p + b->n, text, n);
   b->n += n;
+}
+
+static bool go_json_ascii(GoBytes *b, GoString value, const char *escapes) {
+  static const char hex[] = "0123456789abcdef";
+  // Only commit the length for a complete ASCII string. The Go encoder
+  // handles non-ASCII text and allocations when the remaining room is small.
+  int64_t room = b->c - b->n;
+  if (room < 2 || value.n > (room - 2) / 6) {
+    return false;
+  }
+  uint8_t *p = b->p + b->n;
+  *p++ = '"';
+  for (int64_t i = 0; i < value.n; i++) {
+    uint8_t c = value.p[i];
+    if (c >= 128) {
+      return false;
+    }
+    uint8_t escape = escapes[c];
+    if (!escape) {
+      *p++ = c;
+      continue;
+    }
+    *p++ = '\\';
+    *p++ = escape;
+    if (escape == 'u') {
+      *p++ = '0';
+      *p++ = '0';
+      *p++ = hex[c >> 4];
+      *p++ = hex[c & 15];
+    }
+  }
+  *p++ = '"';
+  b->n = p - b->p;
+  return true;
 }
 
 /* Recognize the record layout before allocating a result.

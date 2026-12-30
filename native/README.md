@@ -19,10 +19,11 @@ go build -o gonative .
   program can reach it.
 - `json.go` emits typed `encoding/json` calls for plain records with string,
   integer, boolean and simple slice fields. Encoding reserves space for the
-  minimum output size and uses Go's quoting and formatting. For a nil slice
-  of records, `json.h` checks compact JSON with the exact field order before
-  allocating the result. It validates plain UTF-8
-  directly and uses Go's `jsonwire` to parse escapes and replace invalid UTF-8.
+  minimum output size. The compiler derives ASCII escapes from Go's encoder.
+  Go's `jsonwire` quotes non-ASCII strings. For a nil slice of records, `json.h`
+  checks compact JSON with the exact field order before allocating the result.
+  It validates plain UTF-8 directly and uses `jsonwire` to parse escapes and
+  replace invalid UTF-8.
   A destination passed through `any` can reuse a generated decoder when its
   Go type matches exactly. Go's decoder handles other layouts, reused slices
   and error reporting.
