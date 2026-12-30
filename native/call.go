@@ -89,7 +89,7 @@ func (f *fn) callWith(e *ast.CallExpr, keep keeper, inner *fn) string {
 	sig := f.sigOf(fun)
 	object, name := f.callTarget(fun, e.Args)
 	if object != nil {
-		if slot := f.lastPointer(e, sig); slot != "" {
+		if slot := f.lastPointer(e, sig); slot != "" && !strings.HasPrefix(name, "gort_") {
 			return name + "(go_take_pointer(&" + slot + "))"
 		}
 		// Boxing a pointer here leaves a second root in the caller's frame.
@@ -228,6 +228,12 @@ func (f *fn) packed(t types.Type, values []string, local bool) string {
 	name := f.next("t")
 	elem := under(t).(*types.Slice).Elem()
 	storage := f.g.allocate(elem, fmt.Sprint(len(values)))
+	// A variadic call can target a //go:uintptrescapes function, including
+	// through a method value or closure. Its synthesized argument array
+	// must keep converted pointers alive through a deferred or parked call.
+	if types.Identical(under(elem), types.Typ[types.Uintptr]) {
+		storage = fmt.Sprintf("go_new(%d * (int64_t)sizeof(%s))", len(values), f.g.c(elem))
+	}
 	if local && !zeroSize(elem) && sizes.Sizeof(elem) <= stackLimit/int64(len(values)) {
 		storage = f.next("args")
 		f.line("%s %s[%d];", f.g.c(elem), storage, len(values))

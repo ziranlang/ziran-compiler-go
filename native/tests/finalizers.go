@@ -3,6 +3,7 @@ package main
 import (
 	"runtime"
 	"time"
+	"unsafe"
 )
 
 type resource struct{ values [8]int }
@@ -52,7 +53,29 @@ func aliases() (result *resource) {
 	return get()
 }
 
+func address() unsafe.Pointer {
+	p := new(resource)
+	p.values[0] = 42
+	runtime.SetFinalizer(p, func(p *resource) { p.values[0] = 0 })
+	return unsafe.Pointer(p)
+}
+
+//go:uintptrescapes
+func checkAddresses(done chan bool, args ...uintptr) {
+	runtime.GC()
+	runtime.GC()
+	for _, arg := range args {
+		if (*resource)(unsafe.Pointer(arg)).values[0] != 42 {
+			panic("lost variadic argument")
+		}
+	}
+	done <- true
+}
+
 func main() {
+	done := make(chan bool)
+	go checkAddresses(done, uintptr(address()), uintptr(address()))
+	<-done
 	if aliases().values[0] != 5 {
 		panic("lost named result")
 	}
