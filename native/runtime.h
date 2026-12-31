@@ -578,25 +578,39 @@ static int32_t go_decode(GoString s, int64_t at, int64_t *width) {
   if (c < 128) {
     return c;
   }
-  int need = c >= 0xc2 && c < 0xe0   ? 1
-             : c >= 0xe0 && c < 0xf0 ? 2
-             : c >= 0xf0 && c < 0xf5 ? 3
-                                     : 0;
-  if (!need || left <= need) {
+  /* Validate one byte at a time. Keep width at one until a whole scalar
+   * is known to be valid, including at a truncated end of the string. */
+  if (c < 0xc2 || c >= 0xf5 || left < 2) {
     return 0xfffd;
   }
-  int32_t r = c & (0x3f >> need);
-  for (int i = 1; i <= need; i++) {
-    if ((p[i] & 0xc0) != 0x80) {
+  int32_t b = p[1];
+  if ((b & 0xc0) != 0x80) {
+    return 0xfffd;
+  }
+  if (c < 0xe0) {
+    *width = 2;
+    return ((c & 31) << 6) | (b & 63);
+  }
+  if (left < 3 || (p[2] & 0xc0) != 0x80) {
+    return 0xfffd;
+  }
+  int32_t tail = ((b & 63) << 6) | (p[2] & 63);
+  if (c < 0xf0) {
+    int32_t r = ((c & 15) << 12) | tail;
+    if (r < 0x800 || (r >= 0xd800 && r < 0xe000)) {
       return 0xfffd;
     }
-    r = r << 6 | (p[i] & 0x3f);
+    *width = 3;
+    return r;
   }
-  if ((need == 2 && r < 0x800) || (need == 3 && (r < 0x10000 || r > 0x10ffff)) ||
-      (r >= 0xd800 && r < 0xe000)) {
+  if (left < 4 || (p[3] & 0xc0) != 0x80) {
     return 0xfffd;
   }
-  *width = need + 1;
+  int32_t r = ((c & 7) << 18) | (tail << 6) | (p[3] & 63);
+  if (r < 0x10000 || r > 0x10ffff) {
+    return 0xfffd;
+  }
+  *width = 4;
   return r;
 }
 

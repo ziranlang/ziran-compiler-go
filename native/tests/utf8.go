@@ -22,5 +22,23 @@ func main() {
 		r, n = utf8.DecodeLastRuneInString(s)
 		sum = sum*31 + uint64(r)*4 + uint64(n)
 	}
+	// Cover three and four byte prefixes at the overlong, surrogate and
+	// maximum scalar boundaries, with bad continuations at each position.
+	for _, lead := range []byte{0xdf, 0xe0, 0xe1, 0xed, 0xef, 0xf0, 0xf1, 0xf4, 0xf5} {
+		for second := range 256 {
+			for _, third := range []byte{0x7f, 0x80, 0xbf, 0xc0} {
+				for _, fourth := range []byte{0x7f, 0x80, 0xbf, 0xc0} {
+					s := string([]byte{lead, byte(second), third, fourth})
+					for n := 1; n <= 4; n++ {
+						v := s[:n]
+						a, w := decode(v)
+						b, z := last(v)
+						sum = sum*31 + uint64(a)*5 + uint64(w)
+						sum = sum*31 + uint64(b)*5 + uint64(z)
+					}
+				}
+			}
+		}
+	}
 	println(sum)
 }
