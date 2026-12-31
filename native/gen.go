@@ -115,6 +115,42 @@ type scope struct {
 	natural, body       bool
 }
 
+// A function literal assigned directly to a package variable has no side
+// effects until the variable is used. Reject fields, indirect stores and
+// calls, which can have effects even when the value is never read.
+func registrationTarget(info *types.Info, body *ast.BlockStmt) *types.Var {
+	if body == nil || len(body.List) != 1 {
+		return nil
+	}
+	a, ok := body.List[0].(*ast.AssignStmt)
+	if !ok || a.Tok != token.ASSIGN || len(a.Lhs) != 1 || len(a.Rhs) != 1 {
+		return nil
+	}
+	if _, ok := ast.Unparen(a.Rhs[0]).(*ast.FuncLit); !ok {
+		return nil
+	}
+	var id *ast.Ident
+	switch lhs := ast.Unparen(a.Lhs[0]).(type) {
+	case *ast.Ident:
+		id = lhs
+	case *ast.SelectorExpr:
+		if info.Selections[lhs] != nil {
+			return nil
+		}
+		id = lhs.Sel
+	default:
+		return nil
+	}
+	v, _ := info.Uses[id].(*types.Var)
+	if v == nil || v.Pkg() == nil || v.Parent() != v.Pkg().Scope() {
+		return nil
+	}
+	if _, ok := under(v.Type()).(*types.Signature); !ok {
+		return nil
+	}
+	return v
+}
+
 func compile(p *program, main *pkg, header string) []byte {
 	return generate(p, main, header, nil, false, false)
 }
@@ -202,20 +238,33 @@ func generate(p *program, main *pkg, header string, sources *sourceMap, callback
 	}
 	done := map[*types.Initializer]bool{}
 	bodies := map[*types.Initializer]string{}
-	var initFunctions = map[*pkg]string{}
-	// time/tzdata only registers a lookup function. Defer its reachability
-	// decision until the time package actually reads the registered loader.
-	var zoneInit *types.Func
+	// A registration can become reachable after another initializer or method
+	// is emitted. Record each call's original position before resolving uses.
+	type initCall struct {
+		fn     *types.Func
+		target *types.Var
+		code   string
+	}
+	initFunctions := map[*pkg][]*initCall{}
+	var registrations []*initCall
 	for _, item := range p.order {
 		for _, file := range item.files {
 			for _, decl := range file.Decls {
 				if f, ok := decl.(*ast.FuncDecl); ok && f.Recv == nil && f.Name.Name == "init" {
 					object := item.info.Defs[f.Name].(*types.Func)
-					if item.Standard && item.ImportPath == "time/tzdata" {
-						zoneInit = object
-						continue
+					call := &initCall{fn: object}
+					initFunctions[item] = append(initFunctions[item], call)
+					if item.Standard {
+						call.target = registrationTarget(item.info, f.Body)
+						if time := p.packages["time"]; item.ImportPath == "time/tzdata" && time != nil {
+							call.target, _ = time.types.Scope().Lookup("loadFromEmbeddedTZData").(*types.Var)
+						}
 					}
-					initFunctions[item] += "  " + g.function(object, nil) + "();\n"
+					if call.target != nil {
+						registrations = append(registrations, call)
+					} else {
+						call.code = g.function(object, nil)
+					}
 				}
 			}
 		}
@@ -223,11 +272,9 @@ func generate(p *program, main *pkg, header string, sources *sourceMap, callback
 	for again := true; again; {
 		again = false
 		g.drain()
-		if item := p.packages["time"]; zoneInit != nil && item != nil {
-			loader, _ := item.types.Scope().Lookup("loadFromEmbeddedTZData").(*types.Var)
-			if g.globals[loader] != "" {
-				initFunctions[p.packages["time/tzdata"]] = "  " + g.function(zoneInit, nil) + "();\n"
-				zoneInit = nil
+		for _, call := range registrations {
+			if call.code == "" && g.globals[call.target] != "" {
+				call.code = g.function(call.fn, nil)
 				again = true
 			}
 		}
@@ -256,7 +303,11 @@ func generate(p *program, main *pkg, header string, sources *sourceMap, callback
 		for _, init := range item.info.InitOrder {
 			inits.WriteString(bodies[init])
 		}
-		inits.WriteString(initFunctions[item])
+		for _, call := range initFunctions[item] {
+			if call.code != "" {
+				fmt.Fprintf(&inits, "  %s();\n", call.code)
+			}
+		}
 	}
 
 	g.jsonDispatch()
