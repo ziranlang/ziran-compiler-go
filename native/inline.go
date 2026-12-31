@@ -243,6 +243,7 @@ func (f *fn) inlineStruct(pos token.Pos, obj *types.Func, name string, args []st
 	for _, p := range params {
 		leaf.names[p] = p.Name()
 	}
+	readOnly := true
 	budget := 56
 	for _, stmt := range list[:len(list)-1] {
 		a, ok := stmt.(*ast.AssignStmt)
@@ -256,6 +257,7 @@ func (f *fn) inlineStruct(pos token.Pos, obj *types.Func, name string, args []st
 			}
 			leaf.names[leaf.info.Defs[id]] = id.Name
 		} else {
+			readOnly = false
 			op := assignOps[a.Tok]
 			bounded := (op == token.SHL || op == token.SHR) && leaf.fitsRange(a.Rhs[0], sizes.Sizeof(leaf.t(a.Lhs[0]))*8)
 			if op == token.ILLEGAL || (fails[op] && !bounded) || !leaf.scalarExpr(a.Lhs[0], &budget) {
@@ -272,9 +274,18 @@ func (f *fn) inlineStruct(pos token.Pos, obj *types.Func, name string, args []st
 			return ""
 		}
 	}
+	if storeWidth != 0 || f.g.sources != nil {
+		f.traceAt(pos)
+	}
 	for i, p := range params {
 		if storeWidth != 0 {
-			args[i] = f.tmp(p.Type(), args[i])
+			// The receiver is mutated privately. A simple buffer header
+			// is only read and no call separates the guard and store.
+			if i == 0 || !simple(args[i]) {
+				args[i] = f.tmp(p.Type(), args[i])
+			}
+			leaf.names[p] = args[i]
+		} else if readOnly && strings.HasPrefix(args[i], "t_") && simple(args[i]) {
 			leaf.names[p] = args[i]
 		} else {
 			leaf.names[p] = leaf.tmp(p.Type(), args[i])
@@ -300,7 +311,6 @@ func (f *fn) inlineStruct(pos token.Pos, obj *types.Func, name string, args []st
 		f.out = append(f.out, leaf.out...)
 		return value
 	}
-	f.traceAt(pos)
 	result := f.next("t")
 	f.line("%s %s;", f.g.result(sig), result)
 	if storeWidth != 0 {

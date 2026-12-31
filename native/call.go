@@ -43,6 +43,15 @@ func (f *fn) call(e *ast.CallExpr, discard bool) string {
 	f.traceAt(e.Lparen)
 	start := len(f.temps)
 	value := f.callWith(e, func(_ types.Type, v string) string { return v }, f)
+	// Inlined calls can already have produced a private result and recorded
+	// their call site. Do not copy it or poll the profiler a second time.
+	if value == "(void)0" || strings.HasPrefix(value, "t_") && simple(value) && pointerless(f.t(e)) {
+		f.releaseTemps(start)
+		if discard || value == "(void)0" {
+			return ""
+		}
+		return value
+	}
 	f.traceAt(e.Lparen)
 	if results := f.sigOf(fun).Results(); results.Len() == 0 || discard {
 		return value
