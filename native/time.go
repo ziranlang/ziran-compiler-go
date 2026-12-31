@@ -307,7 +307,8 @@ func (f *fn) parseTimestamp(obj *types.Func) {
 		f.line("int %s = 10 * (s[%d] - '0') + (s[%d] - '0');", field, at, at+1)
 	}
 	f.line("int year = century * 100 + yy;")
-	f.line("if (month >= 1 && month <= 12 && day >= 1 && hour < 24 && minute < 60 && second < 60 && day <= %s(month, year)) {", f.g.function(days, nil))
+	f.line("if (month >= 1 && month <= 12 && hour < 24 && minute < 60 && second < 60) {")
+	f.line("if (day >= 1 && day <= %s(month, year)) {", f.g.function(days, nil))
 	f.line("%s parsed = %s(year, month, day, hour, minute, second, %s, %s);", f.g.result(date.Signature()), f.g.function(date, nil), nanos, zone)
 	if fixed != nil {
 		f.line("if (numeric) {")
@@ -319,6 +320,12 @@ func (f *fn) parseTimestamp(obj *types.Func) {
 	f.traceEnd()
 	f.line("return (%s){parsed, %s};", f.g.result(sig), status)
 	f.line("}")
+	// Only the exact, fully consumed layout can report the day here. Invalid
+	// clock fields and trailing input must retain the general parser's priority.
+	if obj.Name() == "parse" {
+		f.timestampError(obj, "(GoString){}", "(GoString){}", `GO_TEXT(": day out of range", 18)`)
+	}
+	f.line("}")
 	f.line("}")
 	f.line("}")
 	if obj.Name() == "parse" {
@@ -326,10 +333,7 @@ func (f *fn) parseTimestamp(obj *types.Func) {
 	}
 }
 
-// A failed date prefix can be reported without scanning the rest of the
-// layout. Keep newParseError's cloning and the first failing token. The
-// general parser validates the day against the month only after the clock.
-func (f *fn) datePrefixError(obj *types.Func) {
+func (f *fn) timestampError(obj *types.Func, elem, rest, message string) {
 	makeError, ok := obj.Pkg().Scope().Lookup("newParseError").(*types.Func)
 	if !ok || makeError.Signature().Params().Len() != 5 || makeError.Signature().Results().Len() != 1 {
 		return
@@ -339,10 +343,17 @@ func (f *fn) datePrefixError(obj *types.Func) {
 		return
 	}
 	sig := obj.Signature()
+	f.line("%s failure = %s(p0, p1, %s, %s, %s);", f.g.c(t), f.g.function(makeError, nil), elem, rest, message)
+	f.traceEnd()
+	f.line("return (%s){%s, %s};", f.g.result(sig), f.g.zero(sig.Results().At(0).Type()), f.convert("failure", t, sig.Results().At(1).Type()))
+}
+
+// A failed date prefix can be reported without scanning the rest of the
+// layout. Keep newParseError's cloning and the first failing token. The
+// general parser validates the day against the month only after the clock.
+func (f *fn) datePrefixError(obj *types.Func) {
 	fail := func(elem, rest string) {
-		f.line("%s failure = %s(p0, p1, %s, %s, (GoString){});", f.g.c(t), f.g.function(makeError, nil), elem, rest)
-		f.traceEnd()
-		f.line("return (%s){%s, %s};", f.g.result(sig), f.g.zero(sig.Results().At(0).Type()), f.convert("failure", t, sig.Results().At(1).Type()))
+		f.timestampError(obj, elem, rest, "(GoString){}")
 	}
 	f.line(`if (%sp0.n >= 4 && !memcmp(p0.p, "2006", 4)) {`, f.unprofiled())
 	f.line("const uint8_t *s = p1.p;")
