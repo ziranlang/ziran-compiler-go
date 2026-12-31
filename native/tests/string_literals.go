@@ -25,6 +25,14 @@ func fields(s string) pair {
 	return pair{item{s}, item{"a" + s}}
 }
 
+func recognized(s string) bool {
+	return s == "" || "aa" == s || s == special || s == "\xff"
+}
+
+func ordinary(s name) bool {
+	return s != "" && special != s
+}
+
 func main() {
 	const block = "0123456789abcdef"
 	const full = block + special + special + block + block
@@ -50,6 +58,11 @@ func main() {
 			}
 			s := string(b)
 			v := fields(s)
+			before := calls
+			fmt.Println(recognized(read(s)), ordinary(name(read(s))), recognized(v.first.text), recognized(("!" + s)[1:]))
+			if calls != before+2 {
+				panic(calls)
+			}
 			fmt.Println(v.first.text == special, "aa" == fields(s).second.text,
 				strings.HasPrefix(v.second.text, "aa"), strings.HasSuffix(fields(s).first.text, "a"))
 			fmt.Println(read(s) == "", "\xff" == read(s), string(b) != "aa", name(s) == special, special != read(s),

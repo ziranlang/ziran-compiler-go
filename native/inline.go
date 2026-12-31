@@ -216,6 +216,29 @@ type fixedLiteral struct {
 	lit  *ast.FuncLit
 }
 
+// literalPredicate accepts only short comparisons against the same parameter.
+// Reject captured values and calls so the argument can be read repeatedly.
+func literalPredicate(info *types.Info, e ast.Expr, param *types.Var, budget *int) bool {
+	b, ok := ast.Unparen(e).(*ast.BinaryExpr)
+	if !ok || *budget == 0 {
+		return false
+	}
+	*budget--
+	switch b.Op {
+	case token.LAND, token.LOR:
+		return literalPredicate(info, b.X, param, budget) && literalPredicate(info, b.Y, param, budget)
+	case token.EQL, token.NEQ:
+		value, literal := b.X, b.Y
+		if info.Types[value].Value != nil {
+			value, literal = literal, value
+		}
+		id, ok := ast.Unparen(value).(*ast.Ident)
+		v := info.Types[literal].Value
+		return ok && info.Uses[id] == param && v != nil && v.Kind() == constant.String && len(constant.StringVal(v)) <= literalCompareLimit
+	}
+	return false
+}
+
 // Only parameters and constants may appear in the expansion. Keep the
 // original environment argument for calls made while profiling.
 func (f *fn) inlineReturn(info *types.Info, sig *types.Signature, body *ast.BlockStmt, name, env string, args []string) string {
@@ -227,6 +250,22 @@ func (f *fn) inlineReturn(info *types.Info, sig *types.Signature, body *ast.Bloc
 		return ""
 	}
 	leaf := &fn{g: f.g, info: info, names: map[types.Object]string{}}
+	if len(args) == 1 && isString(sig.Params().At(0).Type()) && basicInfo(sig.Results().At(0).Type())&types.IsBoolean != 0 {
+		param := sig.Params().At(0)
+		budget := 7 // Four comparisons and three logical operators.
+		if !literalPredicate(info, ret.Results[0], param, &budget) {
+			return ""
+		}
+		if !directHeader(args[0]) {
+			args[0] = f.tmp(param.Type(), args[0])
+		}
+		leaf.names[param] = args[0]
+		result := leaf.expr(ret.Results[0])
+		if len(leaf.out) != 0 {
+			return ""
+		}
+		return f.profiledScalar(name, env, args, result)
+	}
 	for i := range args {
 		param := sig.Params().At(i)
 		if basicInfo(param.Type())&(types.IsInteger|types.IsBoolean) == 0 {
