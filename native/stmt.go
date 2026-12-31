@@ -86,6 +86,7 @@ func (f *fn) stmt(s ast.Stmt) {
 	case *ast.LabeledStmt:
 		f.names[f.info.Defs[s.Label]] = "label"
 		f.line("label_%s:;", mangle(s.Label.Name))
+		f.sampleAt(s.Pos())
 		f.label = s.Label.Name
 		f.stmt(s.Stmt)
 	case *ast.BranchStmt:
@@ -803,6 +804,7 @@ func (f *fn) loop(s *ast.ForStmt, label string) {
 		f.line("uint32_t %s = 0;", poll)
 	}
 	checkpoint := func() {
+		f.sampleAt(s.Pos())
 		if poll != "" {
 			f.line("if ((++%s & 16383u) == 0 && (go_first || go_timer_count || go_poll_waiters || go_signal_event)) gort_runtime_Gosched();", poll)
 		}
@@ -937,7 +939,7 @@ func (f *fn) histogram(s *ast.RangeStmt, items, count, i string) bool {
 	bins := f.next("bins")
 	f.line("%s *%s = %s.v;", f.g.c(table.Elem()), bins, f.operand(x.X))
 	f.line("for (; %s <= %s - 8; %s += 8) {", i, count, i)
-	f.traceAt(inc.Pos())
+	f.sampleAt(inc.Pos())
 	// Keep the increments in source order even if input aliases the counters.
 	for offset := range 8 {
 		f.line("%s[%s[%s + %d]]++;", bins, items, i, offset)
@@ -1033,6 +1035,7 @@ func (f *fn) ranges(s *ast.RangeStmt, label string) {
 	default:
 		unsupported(s.Pos(), "range over %s is not supported yet", t)
 	}
+	f.sampleAt(s.Pos())
 	f.repeat(at, s.Body.List)
 	f.line("}")
 	f.leave(at)

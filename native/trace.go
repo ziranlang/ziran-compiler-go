@@ -75,6 +75,7 @@ func (f *fn) traceStart(symbol, name string, pos token.Pos) {
 	f.g.sources.entries[symbol] = f.entry
 	f.line("GoTrace trace = {go_top, %d};", f.entry)
 	f.line("go_top = &trace;")
+	f.line("go_cpu_poll();")
 }
 
 // A single generated temporary declaration, with no labels or nested blocks.
@@ -85,7 +86,7 @@ func (f *fn) traceAt(pos token.Pos) {
 		return
 	}
 	pc := f.g.site(f.sourceName, pos, f.entry)
-	line := fmt.Sprintf("trace.pc = %d; go_cpu_poll();", pc)
+	line := fmt.Sprintf("trace.pc = %d;", pc)
 	// Materializing an index or argument does not change the caller's PC.
 	// Stop at control flow, labels and any other trace site so every path
 	// still reaches the correct source line before a call or bounds panic.
@@ -99,6 +100,15 @@ func (f *fn) traceAt(pos token.Pos) {
 		}
 	}
 	f.out = append(f.out, line)
+}
+
+// Keep precise locations for calls and panics, but only check the CPU clock
+// at function entry and on paths that can repeat without another Go call.
+func (f *fn) sampleAt(pos token.Pos) {
+	if f.entry != 0 {
+		f.traceAt(pos)
+		f.line("go_cpu_poll();")
+	}
 }
 
 func (f *fn) traceEnd() {

@@ -1,5 +1,5 @@
 /* The portable scheduler runs on one thread. Sample its CPU clock at Go
- * statement boundaries, including loop back edges. Sleeping and waiting for
+ * function entries, loops and labels. Sleeping and waiting for
  * I/O do not advance that clock. Never allocate in the sampling path. */
 static void go_park(const void *key);
 static void go_wake(const void *key, bool all);
@@ -57,7 +57,8 @@ static void gort_runtime_SetCPUProfileRate(int64_t hz) {
   } while (0)
 
 static void go_cpu_sample(void) {
-  if (++go_cpu.ticks & 255) {
+  /* Each check now covers multiple statements between control transfers. */
+  if (++go_cpu.ticks & 63) {
     return;
   }
   uint64_t now = go_cpu_time();

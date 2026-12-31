@@ -194,8 +194,7 @@ func (f *fn) scalarExpr(e ast.Expr, budget *int) bool {
 
 // inlineStruct expands small arithmetic leaves operating on value structs.
 // Arithmetic updates private copies. A checked store can precede them.
-// Keep the call when sampling so the
-// callee and its individual statements stay visible to the CPU profiler.
+// Keep the call when sampling so the callee stays visible to the CPU profiler.
 func (f *fn) inlineStruct(pos token.Pos, obj *types.Func, name string, args []string) string {
 	sig := obj.Signature()
 	decl := f.g.declared[obj]
@@ -436,7 +435,7 @@ func (f *fn) inlineWord(pos token.Pos, obj *types.Func, sig *types.Signature, na
 	return result
 }
 
-// Keep source-level calls and statement samples while profiling. Programs
+// Keep source-level calls and loop samples while profiling. Programs
 // without source maps omit the profiling runtime altogether.
 func (f *fn) unprofiled() string {
 	if f.g.sources != nil {
