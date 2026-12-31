@@ -948,6 +948,24 @@ func (f *fn) repeat(at *scope, list []ast.Stmt) {
 	}
 }
 
+// Constant integer cases can share a C switch. Keep the ordered comparisons
+// when a case can run code, or when equality needs Go's interface rules.
+func (f *fn) integerCases(kind types.Type, clauses []ast.Stmt) bool {
+	if kind == nil || basicInfo(kind)&types.IsInteger == 0 {
+		return false
+	}
+	count := 0
+	for _, clause := range clauses {
+		for _, e := range clause.(*ast.CaseClause).List {
+			if f.info.Types[e].Value == nil {
+				return false
+			}
+			count++
+		}
+	}
+	return count >= 4
+}
+
 func (f *fn) switches(s *ast.SwitchStmt, label string) {
 	f.line("{")
 	if s.Init != nil {
@@ -961,6 +979,10 @@ func (f *fn) switches(s *ast.SwitchStmt, label string) {
 	at := f.enter(label, false)
 	names := make([]string, len(s.Body.List))
 	other := -1
+	dispatch := f.integerCases(kind, s.Body.List)
+	if dispatch {
+		f.line("switch (%s) {", tag)
+	}
 	for i, clause := range s.Body.List {
 		names[i] = f.next("case")
 		list := clause.(*ast.CaseClause).List
@@ -968,6 +990,10 @@ func (f *fn) switches(s *ast.SwitchStmt, label string) {
 			other = i
 		}
 		for _, e := range list {
+			if dispatch {
+				f.line("case %s: goto %s;", f.constant(e.Pos(), f.info.Types[e].Value, kind), names[i])
+				continue
+			}
 			test := ""
 			if tag == "" && !isInterface(f.t(e)) {
 				test = f.expr(e)
@@ -978,6 +1004,9 @@ func (f *fn) switches(s *ast.SwitchStmt, label string) {
 			}
 			f.line("if (%s) goto %s;", test, names[i])
 		}
+	}
+	if dispatch {
+		f.line("}")
 	}
 	f.clauses(at, s.Body.List, names, other, nil)
 	f.leave(at)
