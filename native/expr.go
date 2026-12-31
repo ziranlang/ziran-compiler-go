@@ -840,10 +840,31 @@ func (f *fn) slice(e *ast.SliceExpr) string {
 	return f.sliceWithFields(e, nil)
 }
 
+// A signed machine-width local already has the representation used by
+// the checks and header. Preserve casts for narrower or unsigned operands.
+func (f *fn) directSliceBound(x ast.Expr) bool {
+	id, ok := ast.Unparen(x).(*ast.Ident)
+	if !ok {
+		return false
+	}
+	v, ok := f.info.Uses[id].(*types.Var)
+	if !ok || v.Parent() == nil || v.Pkg() == nil || v.Parent() == v.Pkg().Scope() || f.boxed[v] {
+		return false
+	}
+	t := under(f.t(x))
+	return t == types.Typ[types.Int] || t == types.Typ[types.Int64]
+}
+
 func (f *fn) sliceWithFields(e *ast.SliceExpr, fields *stringFields) string {
 	t := f.t(e.X)
 	low, high, limit := "0", "-1", "-1"
 	base := ""
+	// A later bound may overwrite an earlier index or the source header.
+	effects := func(bound ast.Expr) bool {
+		return bound != nil && runsWithInfo(bound, f.info)
+	}
+	maxRuns := effects(e.Max)
+	highOrMaxRuns := maxRuns || effects(e.High)
 	array, isArray := under(t).(*types.Array)
 	if p := pointee(t); p != nil {
 		array, isArray = under(p).(*types.Array)
@@ -855,21 +876,24 @@ func (f *fn) sliceWithFields(e *ast.SliceExpr, fields *stringFields) string {
 		// Reuse a local header only when no bound can change it. A call
 		// may replace the source through an alias before we check the bounds.
 		base = f.expr(e.X)
-		changesHeader := func(bound ast.Expr) bool {
-			return bound != nil && runsWithInfo(bound, f.info)
-		}
-		if !simple(base) || changesHeader(e.Low) || changesHeader(e.High) || changesHeader(e.Max) {
+		if !simple(base) || highOrMaxRuns || effects(e.Low) {
 			base = f.snapshot(t, base)
 		}
 	}
-	bound := func(x ast.Expr, to *string) {
-		if x != nil {
-			*to = f.tmp(types.Typ[types.Int], "(int64_t)"+paren(f.expr(x)))
+	bound := func(x ast.Expr, to *string, laterRuns bool) {
+		if x == nil {
+			return
 		}
+		value := f.expr(x)
+		if !laterRuns && simple(value) && f.directSliceBound(x) {
+			*to = value
+			return
+		}
+		*to = f.tmp(types.Typ[types.Int], "(int64_t)"+paren(value))
 	}
-	bound(e.Low, &low)
-	bound(e.High, &high)
-	bound(e.Max, &limit)
+	bound(e.Low, &low, highOrMaxRuns)
+	bound(e.High, &high, maxRuns)
+	bound(e.Max, &limit, false)
 	proven := !f.again && f.loopSafe[e]
 	if !proven || f.g.faults {
 		f.traceAt(e.Lbrack)
