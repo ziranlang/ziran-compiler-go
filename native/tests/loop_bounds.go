@@ -112,6 +112,10 @@ func reorder(s string) split {
 }
 
 func main() {
+	check(bypass)
+	for _, v := range []string{"", "v", "v0", "v1", "v9", "v12345"} {
+		fmt.Println(guarded(v))
+	}
 	for _, s := range []string{"", ":", "prefix:", ":suffix", "a:b:c", "none"} {
 		fmt.Println(divide(s, ':'), reorder(s))
 	}
@@ -121,4 +125,22 @@ func main() {
 	for _, fn := range []func(string){inverted, pastEnd, negative, increment, alias, header, shadow, other, shadowLen} {
 		check(fn)
 	}
+}
+
+func guarded(s string) bool {
+	if len(s) < 2 || len(s) > 5 {
+		return false
+	}
+	return s[0] == 'v' && s[1] >= '1' && s[1] <= '9'
+}
+
+func bypass(s string) {
+	if len(s) == 3 {
+		goto read
+	}
+	if len(s) < 4 {
+		return
+	}
+read:
+	fmt.Println(s[3])
 }

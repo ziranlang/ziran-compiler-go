@@ -127,3 +127,57 @@ func bounds(s string, b []byte, next func() string, c chan int) {
 		t.Fatalf("checked %d bounds", checked)
 	}
 }
+
+func TestLengthGuardProof(t *testing.T) {
+	files := token.NewFileSet()
+	file, err := parser.ParseFile(files, "guard.go", `package p
+func scan(s string, b []byte, flag bool) {
+ if len(s) < 2 || flag {return}
+ _, _, _, _ = s[0], s[1], s[2], b[0]
+ if len(b) != 1 {return}
+ _, _ = b[0], b[1]
+ if len(s) < 3 && flag {return}
+ _ = s[2]
+ if len(s) < 4 {return}
+ _ = func() byte {return s[3]}
+ len := func(string) int {return 4}
+ if len(s) < 4 {return}
+ _ = s[3]
+}`, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Uses: map[*ast.Ident]types.Object{}}
+	if _, err := new(types.Config).Check("p", files, []*ast.File{file}, info); err != nil {
+		t.Fatal(err)
+	}
+	body := file.Decls[0].(*ast.FuncDecl).Body
+	f := &fn{info: info, mutable: map[*types.Var]bool{}}
+	f.loopBounds(body, body)
+	var reads []*ast.IndexExpr
+	ast.Inspect(body, func(n ast.Node) bool {
+		if x, ok := n.(*ast.IndexExpr); ok {
+			reads = append(reads, x)
+		}
+		return true
+	})
+	if len(reads) != 9 {
+		t.Fatalf("got %d reads", len(reads))
+	}
+	for i, x := range reads {
+		if f.safeIndex(x) != (i == 0 || i == 1 || i == 4) {
+			t.Errorf("wrong proof at %v", files.Position(x.Pos()))
+		}
+	}
+	f.again = true
+	if f.safeIndex(reads[0]) {
+		t.Fatal("goto may bypass guard")
+	}
+	f.again = false
+	f.loopSafe = nil
+	f.mutable[info.Uses[reads[0].X.(*ast.Ident)].(*types.Var)] = true
+	f.loopBounds(body, body)
+	if f.safeIndex(reads[0]) {
+		t.Fatal("mutable header")
+	}
+}

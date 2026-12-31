@@ -11,6 +11,9 @@ import (
 // must keep its check even inside the same loop.
 func (f *fn) loopBounds(block, body *ast.BlockStmt) {
 	for i, stmt := range block.List {
+		if guard, ok := stmt.(*ast.IfStmt); ok && i+1 < len(block.List) && f.mutable != nil {
+			f.afterLengthGuard(guard, block.List[i+1], body)
+		}
 		loop, ok := stmt.(*ast.ForStmt)
 		if !ok || loop.Cond == nil || f.mutable == nil {
 			continue
@@ -21,6 +24,75 @@ func (f *fn) loopBounds(block, body *ast.BlockStmt) {
 		}
 		f.checkInduction(init, loop, body)
 	}
+}
+
+func (f *fn) stableHeader(base *ast.Ident, body *ast.BlockStmt) *types.Var {
+	v, ok := f.info.Uses[base].(*types.Var)
+	if !ok || f.mutable[v] || f.boxed[v] || v.Pkg() == nil || v.Parent() == v.Pkg().Scope() {
+		return nil
+	}
+	// A captured header can be reassigned by its enclosing function.
+	if v.Pos() < body.Pos() && (v.Parent() == nil || v.Parent().End() != body.End()) {
+		return nil
+	}
+	if _, slice := under(f.t(base)).(*types.Slice); !slice && !isString(f.t(base)) {
+		return nil
+	}
+	return v
+}
+
+// After a short input returns, the next statement can read the proven
+// prefix. Only follow disjunctions, whose operands must all have been false.
+func (f *fn) afterLengthGuard(guard *ast.IfStmt, next ast.Stmt, body *ast.BlockStmt) {
+	if guard.Else != nil || len(guard.Body.List) != 1 {
+		return
+	}
+	if _, ok := guard.Body.List[0].(*ast.ReturnStmt); !ok {
+		return
+	}
+	test, ok := ast.Unparen(guard.Cond).(*ast.BinaryExpr)
+	for ok && test.Op == token.LOR {
+		test, ok = ast.Unparen(test.X).(*ast.BinaryExpr)
+	}
+	if !ok || (test.Op != token.LSS && test.Op != token.NEQ) {
+		return
+	}
+	call, ok := ast.Unparen(test.X).(*ast.CallExpr)
+	if !ok || len(call.Args) != 1 {
+		return
+	}
+	name, ok := ast.Unparen(call.Fun).(*ast.Ident)
+	if !ok || f.info.Uses[name] != types.Universe.Lookup("len") {
+		return
+	}
+	base, ok := ast.Unparen(call.Args[0]).(*ast.Ident)
+	if !ok {
+		return
+	}
+	v := f.stableHeader(base, body)
+	limit := f.info.Types[test.Y].Value
+	if v == nil || limit == nil {
+		return
+	}
+	n, exact := constant.Int64Val(constant.ToInt(limit))
+	if !exact || n <= 0 {
+		return
+	}
+	ast.Inspect(next, func(node ast.Node) bool {
+		switch x := node.(type) {
+		case *ast.FuncLit, *ast.BlockStmt:
+			return false
+		case *ast.IndexExpr:
+			id, ok := ast.Unparen(x.X).(*ast.Ident)
+			if ok && f.info.Uses[id] == v && f.info.Types[x.Index].Value != nil && f.fitsRange(x.Index, n) {
+				if f.loopSafe == nil {
+					f.loopSafe = make(map[ast.Expr]bool)
+				}
+				f.loopSafe[x] = true
+			}
+		}
+		return true
+	})
 }
 
 func (f *fn) checkInduction(init ast.Stmt, loop *ast.ForStmt, body *ast.BlockStmt) {
@@ -84,15 +156,8 @@ func (f *fn) checkInduction(init ast.Stmt, loop *ast.ForStmt, body *ast.BlockStm
 	if !ok {
 		return
 	}
-	v, ok := f.info.Uses[base].(*types.Var)
-	if !ok || f.mutable[v] || f.boxed[v] || v.Pkg() == nil || v.Parent() == v.Pkg().Scope() {
-		return
-	}
-	// A captured header can be reassigned by its enclosing function.
-	if v.Pos() < body.Pos() && (v.Parent() == nil || v.Parent().End() != body.End()) {
-		return
-	}
-	if _, slice := under(f.t(base)).(*types.Slice); !slice && !isString(f.t(base)) {
+	v := f.stableHeader(base, body)
+	if v == nil {
 		return
 	}
 	// The induction variable is freshly declared. Its only writes may be
