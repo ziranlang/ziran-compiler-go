@@ -66,7 +66,37 @@ func deep(n int, l *list) int {
 	return count + len(mine.text)
 }
 
+// A size class can exceed the allocator's clearing batch. Hold the slices
+// across a collection to exercise fresh, recycled and partially live spans.
+func checkPages() {
+	var kept [][]byte
+	for round := 0; round < 3; round++ {
+		for _, size := range []int{4096, 4097, 5456, 5457, 6552, 6553, 8192, 8193, 65537, 32768} {
+			for range 12 {
+				b := make([]byte, size)
+				if b[0] != 0 || b[size-1] != 0 {
+					panic("uncleared allocation")
+				}
+				b[0] = byte(len(kept) + 1)
+				b[size-1] = ^b[0]
+				kept = append(kept, b)
+			}
+		}
+		runtime.GC()
+		for i, b := range kept {
+			if b != nil && (b[0] != byte(i+1) || b[len(b)-1] != ^b[0]) {
+				panic("overlapping allocations")
+			}
+			if i%3 != 0 {
+				kept[i] = nil
+			}
+		}
+		runtime.GC()
+	}
+}
+
 func main() {
+	checkPages()
 	long := grow(14)
 	for round := range 30 {
 		if got := grow(10).sum(); got != grow(10).sum() {

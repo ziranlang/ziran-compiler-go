@@ -24,7 +24,8 @@ typedef struct GoSpan {
   int32_t count, pages;
   int32_t swept; /* Objects below this one are taken. */
   uint8_t class, plain;
-  bool fresh; /* No object of it was ever used. */
+  bool fresh;     /* No object of it was ever used. */
+  bool survivors; /* At least one object survived the last collection. */
   uint32_t marks[GO_PAGE / 8 / 32];
 } GoSpan;
 
@@ -48,6 +49,7 @@ static GoSpan *go_spare_spans;
 static GoSpan **go_pages; /* The span of each page of memory, if any. */
 static uint8_t *go_page_state;
 static uint32_t go_low_page = UINT32_MAX, go_high_page;
+static uint32_t go_first_free = UINT32_MAX;
 static int64_t go_allocated, go_heap_limit = GO_HEAP_MINIMUM, go_live;
 static int64_t go_total, go_reserved, go_collections;
 static int go_heap_percent = 100;
@@ -155,6 +157,9 @@ static void go_grow_heap(int32_t pages) {
   }
   memset(go_page_state + first, GO_PAGE_FRESH, (size_t)room);
   go_reserved += room;
+  if (first < go_first_free) {
+    go_first_free = first;
+  }
   if (first < go_low_page) {
     go_low_page = first;
   }
@@ -166,11 +171,22 @@ static void go_grow_heap(int32_t pages) {
 /* The first of COUNT free pages in a row, or zero. */
 static uint32_t go_find_pages(int32_t count) {
   int32_t found = 0;
-  for (uint32_t page = go_low_page; page < go_high_page; page++) {
+  /* A short hole skipped by a large request can still serve a smaller one.
+   * Advance only across the occupied prefix, never past that first hole. */
+  while (go_first_free < go_high_page &&
+         (go_page_state[go_first_free] == GO_PAGE_USED ||
+          go_page_state[go_first_free] == GO_PAGE_NONE)) {
+    go_first_free++;
+  }
+  for (uint32_t page = go_first_free; page < go_high_page; page++) {
     int state = go_page_state[page];
     found = state == GO_PAGE_FREE || state == GO_PAGE_FRESH ? found + 1 : 0;
     if (found == count) {
-      return page + 1 - (uint32_t)count;
+      uint32_t start = page + 1 - (uint32_t)count;
+      if (start == go_first_free) {
+        go_first_free = page + 1;
+      }
+      return start;
     }
   }
   return 0;
@@ -198,6 +214,7 @@ static GoSpan *go_new_span(int32_t class, int64_t size, int32_t pages, bool plai
   span->class = (uint8_t)class;
   span->plain = plain;
   span->fresh = true;
+  span->survivors = false;
   memset(span->marks, 0, sizeof span->marks);
   for (int32_t i = 0; i < pages; i++) {
     span->fresh = span->fresh && go_page_state[page + (uint32_t)i] == GO_PAGE_FRESH;
@@ -333,6 +350,7 @@ static void go_collect(void) {
 #ifdef GO_HAS_PROFILE
   go_profile_sweep();
 #endif
+  go_first_free = go_low_page;
   go_live = 0;
   go_collections++;
   for (uint32_t page = go_high_page; page-- > go_low_page;) {
@@ -351,6 +369,7 @@ static void go_collect(void) {
     if (used) {
       span->swept = span->class ? 0 : 1;
       span->fresh = false;
+      span->survivors = true;
       if (used < span->count) {
         span->next = go_spans[span->plain][span->class];
         go_spans[span->plain][span->class] = span;
@@ -378,17 +397,24 @@ static void go_collect(void) {
 /* The next objects in a row that nothing uses. */
 static bool go_sweep(GoSpan *span, GoRun *run) {
   int32_t i = span->swept;
-  while (i < span->count && go_marked(span, i)) {
+  while (span->survivors && i < span->count && go_marked(span, i)) {
     i++;
   }
   if (i == span->count) {
     span->swept = i;
     return false;
   }
-  int32_t first = i, most = first + GO_RUN / (int32_t)span->size;
-  do {
-    i++;
-  } while (i < span->count && i < most && !go_marked(span, i));
+  int32_t first = i, slots = GO_RUN / (int32_t)span->size;
+  int32_t most = first + (slots ? slots : 1);
+  if (!span->survivors) {
+    /* Even a recycled page starts with every slot available. It still
+     * needs clearing below when its previous contents were not zero. */
+    i = most < span->count ? most : span->count;
+  } else {
+    do {
+      i++;
+    } while (i < span->count && i < most && !go_marked(span, i));
+  }
   span->swept = i;
   run->next = span->start + (uint32_t)first * span->size;
   run->end = span->start + (uint32_t)i * span->size;
