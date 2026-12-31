@@ -436,13 +436,18 @@ func (f *fn) inlineWord(pos token.Pos, obj *types.Func, sig *types.Signature, na
 	return result
 }
 
+// Keep source-level calls and statement samples while profiling. Programs
+// without source maps omit the profiling runtime altogether.
+func (f *fn) unprofiled() string {
+	if f.g.sources != nil {
+		return "!GO_CPU_ACTIVE && "
+	}
+	return ""
+}
+
 func (f *fn) wordGuard(buf, offset string, width int) {
 	f.line("#if defined(GO_ON_ZX) || (defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)")
-	guard := ""
-	if f.g.sources != nil {
-		guard = "!GO_CPU_ACTIVE && "
-	}
-	f.line("if (%s%s.n >= %d && (uint64_t)%s <= (uint64_t)(%s.n - %d)) {", guard, buf, width, offset, buf, width)
+	f.line("if (%s%s.n >= %d && (uint64_t)%s <= (uint64_t)(%s.n - %d)) {", f.unprofiled(), buf, width, offset, buf, width)
 }
 
 // Match a leading store of two direct receiver fields through a fixed-width

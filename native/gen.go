@@ -651,6 +651,8 @@ func (g *gen) emit(made *instance) {
 		if ok && types.Identical(table.Type(), types.NewArray(types.Typ[types.Uint8], 128)) {
 			f.quoteEscape = table
 		}
+	case "time.appendInt":
+		f.appendTimeDigits(sig)
 	case "hash/crc32.slicingUpdate":
 		f.crcBlocks(sig, decl)
 	}
