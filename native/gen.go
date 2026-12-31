@@ -642,6 +642,7 @@ func (g *gen) emit(made *instance) {
 			f.line("}")
 		}
 	}
+	f.littleEndian(made.fn, decl)
 	if !f.trimSpace(made.fn, decl) {
 		f.findBoxed(decl.Body)
 		if r := sig.Recv(); r != nil && len(decl.Recv.List[0].Names) > 0 {
@@ -656,6 +657,57 @@ func (g *gen) emit(made *instance) {
 	} else {
 		fmt.Fprintf(&g.code, "%s {\n%s}\n\n", head, f.text())
 	}
+}
+
+// The standard library checks the final byte before reading or writing
+// any part of a word. Preserve that panic and use memcpy for unaligned
+// buffers without assuming that a byte slice aliases an integer object.
+func (f *fn) littleEndian(obj *types.Func, decl *ast.FuncDecl) {
+	name := obj.Name()
+	switch obj.Pkg().Path() {
+	case "encoding/binary":
+		recv := obj.Signature().Recv()
+		if recv == nil {
+			return
+		}
+		t, ok := types.Unalias(recv.Type()).(*types.Named)
+		if !ok || t.Obj().Name() != "littleEndian" {
+			return
+		}
+	case "internal/byteorder":
+		if !strings.HasPrefix(name, "LE") {
+			return
+		}
+		name = strings.TrimPrefix(name, "LE")
+	default:
+		return
+	}
+	word, put := strings.CutPrefix(name, "Put")
+	var size int
+	switch word {
+	case "Uint16":
+		size = 2
+	case "Uint32":
+		size = 4
+	case "Uint64":
+		size = 8
+	default:
+		return
+	}
+	f.line("#if defined(GO_ON_ZX) || (defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)")
+	f.traceAt(decl.Body.List[0].Pos())
+	f.line("GO_BOUND(%dll, p0.n, false);", size-1)
+	if put {
+		f.line("memcpy(p0.p, &p1, %d);", size)
+		f.traceEnd()
+		f.line("return;")
+	} else {
+		f.line("uint%d_t word;", size*8)
+		f.line("memcpy(&word, p0.p, %d);", size)
+		f.traceEnd()
+		f.line("return word;")
+	}
+	f.line("#endif")
 }
 
 // The R16 ranges cannot contain a supplementary rune. Read the live
