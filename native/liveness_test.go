@@ -82,3 +82,24 @@ func TestByteResult(t *testing.T) {
 		t.Fatal("no clear needed outside a tracked expression")
 	}
 }
+
+func TestResultOwnership(t *testing.T) {
+	typ := types.NewStruct([]*types.Var{
+		types.NewField(token.NoPos, nil, "s", types.Typ[types.String], false),
+		types.NewField(token.NoPos, nil, "ok", types.Typ[types.Bool], false),
+	}, nil)
+	v := types.NewVar(token.NoPos, nil, "v", typ)
+	f := &fn{names: map[types.Object]string{}, boxed: map[types.Object]bool{v: true}}
+	f.temps = []heldTemp{{name: "previous"}, {name: "t_1", typ: typ, bytes: true}}
+	if f.takeResult(v, typ, "t_1.v") {
+		t.Fatal("boxed variable reused its initializer")
+	}
+	delete(f.boxed, v)
+	if f.takeResult(v, typ, "t_1.v.s") || f.takeResult(v, typ, "t_2.v") || f.takeResult(v, types.Typ[types.String], "t_1.v") {
+		t.Fatal("reused part of a result or unrelated storage")
+	}
+	f.local(v, "t_1.v")
+	if f.localSlot(v) != "t_1.v" || f.byteLocals[v] != "t_1" || len(f.temps) != 1 || f.temps[0].name != "previous" || len(f.out) != 0 {
+		t.Fatal("expected only the result slot to move to the local")
+	}
+}

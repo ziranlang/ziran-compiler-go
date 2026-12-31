@@ -66,7 +66,8 @@ type gen struct {
 // A fn emits one C function.
 type fn struct {
 	temps               []heldTemp
-	quoteEscape         *types.Var // ASCII escape table for jsonwire.AppendQuote.
+	byteLocals          map[types.Object]string // Locals owning a padded result slot.
+	quoteEscape         *types.Var              // ASCII escape table for jsonwire.AppendQuote.
 	lastCall            *ast.CallExpr
 	lastVars            []*types.Var
 	entry, literalCount int
@@ -1139,6 +1140,9 @@ func (f *fn) param(object types.Object, name string) {
 // local declares a variable with VALUE, or with its zero value.
 func (f *fn) local(object types.Object, value string) {
 	t := subst(object.Type(), f.with)
+	if f.takeResult(object, t, value) {
+		return
+	}
 	name := f.next("v_" + mangle(object.Name()))
 	if value == "" {
 		value = f.g.zero(t)

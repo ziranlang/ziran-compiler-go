@@ -52,10 +52,35 @@ func (f *fn) byteResult(t types.Type) bool {
 	return true
 }
 
+// A new unboxed variable can own the whole private result of its initializer.
+// Move the clear from the end of the expression to the variable's last use.
+// A tuple field, conversion or previously assigned variable is not this slot.
+func (f *fn) takeResult(object types.Object, t types.Type, value string) bool {
+	if len(f.temps) == 0 || f.boxed[object] || f.again {
+		return false
+	}
+	last := len(f.temps) - 1
+	temp := f.temps[last]
+	if !temp.bytes || value != temp.name+".v" || !types.Identical(t, temp.typ) {
+		return false
+	}
+	if f.byteLocals == nil {
+		f.byteLocals = make(map[types.Object]string)
+	}
+	f.temps = f.temps[:last]
+	f.byteLocals[object] = temp.name
+	f.names[object] = value
+	return true
+}
+
+func (f *fn) clearBytes(name string) {
+	f.line("%s.clear = (struct Clear_%s){};", name, name)
+}
+
 func (f *fn) releaseTemps(start int) {
 	for _, temp := range f.temps[start:] {
 		if temp.bytes {
-			f.line("%s.clear = (struct Clear_%s){};", temp.name, temp.name)
+			f.clearBytes(temp.name)
 		} else {
 			f.releaseSlot(temp.name, temp.typ)
 		}
@@ -170,7 +195,9 @@ func (f *fn) statements(body *ast.BlockStmt) {
 		}
 		sort.Slice(dead[i], func(a, b int) bool { return dead[i][a].Pos() < dead[i][b].Pos() })
 		for _, v := range dead[i] {
-			if name := f.localSlot(v); name != "" {
+			if slot := f.byteLocals[v]; slot != "" {
+				f.clearBytes(slot)
+			} else if name := f.localSlot(v); name != "" {
 				t := subst(v.Type(), f.with)
 				if f.boxed[v] {
 					t = types.NewPointer(t)
@@ -188,7 +215,7 @@ func (f *fn) localSlot(v *types.Var) string {
 	if f.boxed[v] {
 		name = strings.TrimSuffix(strings.TrimPrefix(name, "(*"), ")")
 	}
-	if !simple(name) {
+	if !simple(name) && f.byteLocals[v] == "" {
 		return ""
 	}
 	return name
