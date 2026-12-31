@@ -669,7 +669,7 @@ func (f *fn) index(e *ast.IndexExpr) string {
 		i = f.tmp(types.Default(f.t(e.Index)), i)
 	}
 	// A proven slice access cannot panic, so it needs no panic site either.
-	if length := f.localLength(e.X); length > 0 && f.fitsArray(e.Index, length) {
+	if length := f.localLength(e.X); length > 0 && f.fitsRange(e.Index, length) {
 		return elementAt(base+".p", i, f.t(e))
 	}
 	f.traceAt(e.Lbrack)
@@ -744,9 +744,8 @@ func (f *fn) localLength(x ast.Expr) int64 {
 	return 0
 }
 
-// Skip the index check only when every possible value fits. A pointer
-// to an array still needs a nil check.
-func (f *fn) fitsArray(index ast.Expr, length int64) bool {
+// fitsRange proves that every possible integer value lies in [0, length).
+func (f *fn) fitsRange(index ast.Expr, length int64) bool {
 	if v := f.info.Types[index].Value; v != nil {
 		i, exact := constant.Int64Val(constant.ToInt(v))
 		return exact && i >= 0 && i < length
@@ -769,14 +768,14 @@ func (f *fn) fitsArray(index ast.Expr, length int64) bool {
 }
 
 func (f *fn) bound(e *ast.IndexExpr, i, n string) {
-	if length := f.localLength(e.X); length > 0 && f.fitsArray(e.Index, length) {
+	if length := f.localLength(e.X); length > 0 && f.fitsRange(e.Index, length) {
 		return
 	}
 	t := f.t(e.X)
 	if p := pointee(t); p != nil {
 		t = p
 	}
-	if a, ok := under(t).(*types.Array); ok && f.fitsArray(e.Index, a.Len()) {
+	if a, ok := under(t).(*types.Array); ok && f.fitsRange(e.Index, a.Len()) {
 		return
 	}
 	f.line("GO_BOUND(%s, %s, %t);", i, n, basicInfo(f.t(e.Index))&types.IsUnsigned != 0)
@@ -1045,10 +1044,7 @@ func (f *fn) binary(pos token.Pos, op token.Token, left, right string, t, rightT
 	case op == token.ADD && info&types.IsString != 0:
 		return f.tmp(t, fmt.Sprintf("go_concat(%s, %s)", left, right))
 	case op == token.SHL || op == token.SHR:
-		bits := map[string]int{"int8_t": 8, "uint8_t": 8, "int16_t": 16, "uint16_t": 16, "int32_t": 32, "uint32_t": 32}[c]
-		if bits == 0 {
-			bits = 64
-		}
+		bits := sizes.Sizeof(t) * 8
 		if v := f.info.Types[rightExpr].Value; v != nil {
 			n, _ := constant.Uint64Val(constant.ToInt(v))
 			if n >= uint64(bits) {
@@ -1058,6 +1054,10 @@ func (f *fn) binary(pos token.Pos, op token.Token, left, right string, t, rightT
 				return "((" + c + ")0)"
 			}
 			return fmt.Sprintf("((%s)(%s %s %d))", c, left, op, n)
+		}
+		// A mask below the word width excludes negative and oversized shifts.
+		if f.fitsRange(rightExpr, bits) {
+			return fmt.Sprintf("((%s)(%s %s (int)(%s)))", c, left, op, right)
 		}
 		if !simple(right) {
 			right = f.tmp(types.Default(rightType), right)

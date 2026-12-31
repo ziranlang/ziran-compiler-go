@@ -18,13 +18,13 @@ func TestArrayIndexRange(t *testing.T) {
 		size int64
 	}{{types.Uint8, 256}, {types.Uint16, 65536}, {types.Uint32, 1 << 32}} {
 		info.Types[idx] = types.TypeAndValue{Type: types.Typ[tc.kind]}
-		if !f.fitsArray(idx, tc.size) || f.fitsArray(idx, tc.size-1) {
+		if !f.fitsRange(idx, tc.size) || f.fitsRange(idx, tc.size-1) {
 			t.Errorf("wrong array bound for %v", types.Typ[tc.kind])
 		}
 	}
 	for _, kind := range []types.BasicKind{types.Int8, types.Int, types.Uint64} {
 		info.Types[idx] = types.TypeAndValue{Type: types.Typ[kind]}
-		if f.fitsArray(idx, 256) {
+		if f.fitsRange(idx, 256) {
 			t.Errorf("unchecked %v index", types.Typ[kind])
 		}
 	}
@@ -32,7 +32,7 @@ func TestArrayIndexRange(t *testing.T) {
 	info.Types[masked] = info.Types[idx]
 	for _, m := range []int64{-1, 0, 15, 16} {
 		info.Types[mask] = types.TypeAndValue{Type: types.Typ[types.Int], Value: constant.MakeInt64(m)}
-		if f.fitsArray(masked, 16) != (m >= 0 && m < 16) {
+		if f.fitsRange(masked, 16) != (m >= 0 && m < 16) {
 			t.Errorf("wrong array bound for mask %d", m)
 		}
 	}

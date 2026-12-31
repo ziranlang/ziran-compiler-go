@@ -166,7 +166,11 @@ func (f *fn) scalarExpr(e ast.Expr, budget *int) bool {
 		return x.Op != token.ARROW && f.scalarExpr(x.X, budget)
 	case *ast.BinaryExpr:
 		switch x.Op {
-		case token.QUO, token.REM, token.SHL, token.SHR:
+		case token.SHL, token.SHR:
+			if f.info.Types[x.Y].Value == nil && !f.fitsRange(x.Y, sizes.Sizeof(f.t(x))*8) {
+				return false
+			}
+		case token.QUO, token.REM:
 			if f.info.Types[x.Y].Value == nil {
 				return false
 			}
