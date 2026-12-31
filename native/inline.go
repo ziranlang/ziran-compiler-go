@@ -193,7 +193,8 @@ func (f *fn) scalarExpr(e ast.Expr, budget *int) bool {
 }
 
 // inlineStruct expands small arithmetic leaves operating on value structs.
-// Only private copies may be updated. Keep the call when sampling so the
+// Arithmetic updates private copies. A checked store can precede them.
+// Keep the call when sampling so the
 // callee and its individual statements stay visible to the CPU profiler.
 func (f *fn) inlineStruct(pos token.Pos, obj *types.Func, name string, args []string) string {
 	sig := obj.Signature()
@@ -217,13 +218,20 @@ func (f *fn) inlineStruct(pos token.Pos, obj *types.Func, name string, args []st
 		return ""
 	}
 	hasStruct := false
-	for _, param := range params {
+	storeWidth := 0
+	for i, param := range params {
 		t := param.Type()
 		if _, ok := under(t).(*types.Struct); ok {
 			if !pointerless(t) || sizes.Sizeof(t) > 32 {
 				return ""
 			}
 			hasStruct = true
+		} else if i == 1 && sig.Recv() != nil && len(params) == 2 && isBytes(t, types.Uint8) && len(list) > 1 {
+			storeWidth = f.receiverStore(f.g.home[obj.Pkg()].info, sig, list[0])
+			if storeWidth == 0 {
+				return ""
+			}
+			list = list[1:]
 		} else if basicInfo(t)&(types.IsInteger|types.IsBoolean) == 0 {
 			return ""
 		}
@@ -249,7 +257,8 @@ func (f *fn) inlineStruct(pos token.Pos, obj *types.Func, name string, args []st
 			leaf.names[leaf.info.Defs[id]] = id.Name
 		} else {
 			op := assignOps[a.Tok]
-			if op == token.ILLEGAL || fails[op] || !leaf.scalarExpr(a.Lhs[0], &budget) {
+			bounded := (op == token.SHL || op == token.SHR) && leaf.fitsRange(a.Rhs[0], sizes.Sizeof(leaf.t(a.Lhs[0]))*8)
+			if op == token.ILLEGAL || (fails[op] && !bounded) || !leaf.scalarExpr(a.Lhs[0], &budget) {
 				return ""
 			}
 		}
@@ -264,7 +273,17 @@ func (f *fn) inlineStruct(pos token.Pos, obj *types.Func, name string, args []st
 		}
 	}
 	for i, p := range params {
-		leaf.names[p] = leaf.tmp(p.Type(), args[i])
+		if storeWidth != 0 {
+			args[i] = f.tmp(p.Type(), args[i])
+			leaf.names[p] = args[i]
+		} else {
+			leaf.names[p] = leaf.tmp(p.Type(), args[i])
+		}
+	}
+	var offset, data string
+	if storeWidth != 0 {
+		call := decl.Body.List[0].(*ast.ExprStmt).X.(*ast.CallExpr)
+		offset, data = leaf.expr(call.Args[1]), leaf.expr(call.Args[2])
 	}
 	for _, stmt := range list[:len(list)-1] {
 		leaf.assign(stmt.(*ast.AssignStmt))
@@ -277,13 +296,23 @@ func (f *fn) inlineStruct(pos token.Pos, obj *types.Func, name string, args []st
 	if len(values) > 1 {
 		value = "(" + f.g.result(sig) + "){" + strings.Join(values, ", ") + "}"
 	}
-	if f.g.sources == nil {
+	if f.g.sources == nil && storeWidth == 0 {
 		f.out = append(f.out, leaf.out...)
 		return value
 	}
 	f.traceAt(pos)
 	result := f.next("t")
 	f.line("%s %s;", f.g.result(sig), result)
+	if storeWidth != 0 {
+		f.wordGuard(args[1], offset, storeWidth)
+		f.line("memcpy(%s.p + %s, &%s, %d);", args[1], offset, data, storeWidth)
+		f.out = append(f.out, leaf.out...)
+		f.line("%s = %s;", result, value)
+		f.line("} else")
+		f.line("#endif")
+		f.line("%s = %s(%s);", result, name, strings.Join(args, ", "))
+		return result
+	}
 	f.line("if (GO_CPU_ACTIVE) {")
 	f.line("%s = %s(%s);", result, name, strings.Join(args, ", "))
 	f.line("} else {")
@@ -293,49 +322,49 @@ func (f *fn) inlineStruct(pos token.Pos, obj *types.Func, name string, args []st
 	return result
 }
 
-// inlineWord recognizes a single LittleEndian operation on b[offset:].
+// wordWidth recognizes a single LittleEndian operation on b[offset:].
 // A failed combined check takes the original path so slicing and indexing
 // still produce distinct panics, with their original frames and arguments.
-func (f *fn) inlineWord(pos token.Pos, obj *types.Func, sig *types.Signature, name string, args []string) string {
-	if len(args) < 2 || len(args) > 3 || sig.Variadic() || sig.Params().Len() != len(args) || !isBytes(sig.Params().At(0).Type(), types.Uint8) || basicInfo(sig.Params().At(1).Type())&types.IsInteger == 0 {
-		return ""
+func (f *fn) wordWidth(obj *types.Func, sig *types.Signature, nargs int) int {
+	if nargs < 2 || nargs > 3 || sig.Variadic() || sig.Params().Len() != nargs || !isBytes(sig.Params().At(0).Type(), types.Uint8) || basicInfo(sig.Params().At(1).Type())&types.IsInteger == 0 {
+		return 0
 	}
 	decl := f.g.declared[obj]
 	if decl == nil || decl.Body == nil || len(decl.Body.List) != 1 || noInline(decl) {
-		return ""
+		return 0
 	}
 	var expr ast.Expr
 	var word types.Type
-	put := len(args) == 3
+	put := nargs == 3
 	if put {
 		stmt, ok := decl.Body.List[0].(*ast.ExprStmt)
 		if !ok || sig.Results().Len() != 0 {
-			return ""
+			return 0
 		}
 		expr, word = stmt.X, sig.Params().At(2).Type()
 	} else {
 		stmt, ok := decl.Body.List[0].(*ast.ReturnStmt)
 		if !ok || len(stmt.Results) != 1 || sig.Results().Len() != 1 {
-			return ""
+			return 0
 		}
 		expr, word = stmt.Results[0], sig.Results().At(0).Type()
 	}
 	call, ok := ast.Unparen(expr).(*ast.CallExpr)
-	if !ok || len(call.Args) != len(args)-1 {
-		return ""
+	if !ok || len(call.Args) != nargs-1 {
+		return 0
 	}
 	method, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
 	if !ok {
-		return ""
+		return 0
 	}
 	info := f.g.home[obj.Pkg()].info
 	recv, ok := ast.Unparen(method.X).(*ast.SelectorExpr)
 	if !ok || info.Selections[recv] != nil {
-		return ""
+		return 0
 	}
 	order, ok := info.Uses[recv.Sel].(*types.Var)
 	if !ok || order.Pkg() == nil || order.Pkg().Path() != "encoding/binary" || order.Name() != "LittleEndian" {
-		return ""
+		return 0
 	}
 	var width int
 	switch types.Unalias(word) {
@@ -346,14 +375,14 @@ func (f *fn) inlineWord(pos token.Pos, obj *types.Func, sig *types.Signature, na
 	case types.Typ[types.Uint64]:
 		width = 8
 	default:
-		return ""
+		return 0
 	}
 	want := fmt.Sprintf("Uint%d", width*8)
 	if put {
 		want = "Put" + want
 	}
 	if method.Sel.Name != want {
-		return ""
+		return 0
 	}
 	param := func(e ast.Expr, i int) bool {
 		id, ok := ast.Unparen(e).(*ast.Ident)
@@ -361,8 +390,17 @@ func (f *fn) inlineWord(pos token.Pos, obj *types.Func, sig *types.Signature, na
 	}
 	view, ok := ast.Unparen(call.Args[0]).(*ast.SliceExpr)
 	if !ok || view.High != nil || view.Low == nil || !param(view.X, 0) || !param(view.Low, 1) || put && !param(call.Args[1], 2) {
+		return 0
+	}
+	return width
+}
+
+func (f *fn) inlineWord(pos token.Pos, obj *types.Func, sig *types.Signature, name string, args []string) string {
+	width := f.wordWidth(obj, sig, len(args))
+	if width == 0 {
 		return ""
 	}
+	put := len(args) == 3
 	f.traceAt(pos)
 	for i, x := range args {
 		if !simple(x) || i == 2 {
@@ -373,15 +411,10 @@ func (f *fn) inlineWord(pos token.Pos, obj *types.Func, sig *types.Signature, na
 	result, assign := "(void)0", ""
 	if !put {
 		result = f.next("t")
-		f.line("%s %s;", f.g.c(word), result)
+		f.line("%s %s;", f.g.c(sig.Results().At(0).Type()), result)
 		assign = result + " = "
 	}
-	f.line("#if defined(GO_ON_ZX) || (defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)")
-	guard := ""
-	if f.g.sources != nil {
-		guard = "!GO_CPU_ACTIVE && "
-	}
-	f.line("if (%s%s.n >= %d && (uint64_t)%s <= (uint64_t)(%s.n - %d)) {", guard, buf, width, offset, buf, width)
+	f.wordGuard(buf, offset, width)
 	if put {
 		f.line("memcpy(%s.p + %s, &%s, %d);", buf, offset, args[2], width)
 	} else {
@@ -391,4 +424,50 @@ func (f *fn) inlineWord(pos token.Pos, obj *types.Func, sig *types.Signature, na
 	f.line("#endif")
 	f.line("%s%s(%s);", assign, name, strings.Join(args, ", "))
 	return result
+}
+
+func (f *fn) wordGuard(buf, offset string, width int) {
+	f.line("#if defined(GO_ON_ZX) || (defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)")
+	guard := ""
+	if f.g.sources != nil {
+		guard = "!GO_CPU_ACTIVE && "
+	}
+	f.line("if (%s%s.n >= %d && (uint64_t)%s <= (uint64_t)(%s.n - %d)) {", guard, buf, width, offset, buf, width)
+}
+
+// Match a leading store of two direct receiver fields through a fixed-width
+// wrapper. The original method handles failed bounds with both frames intact.
+func (f *fn) receiverStore(info *types.Info, sig *types.Signature, stmt ast.Stmt) int {
+	x, ok := stmt.(*ast.ExprStmt)
+	if !ok {
+		return 0
+	}
+	c, ok := x.X.(*ast.CallExpr)
+	if !ok || len(c.Args) != 3 {
+		return 0
+	}
+	target, _ := c.Fun.(*ast.Ident)
+	if sel, ok := c.Fun.(*ast.SelectorExpr); ok && info.Selections[sel] == nil {
+		target = sel.Sel
+	}
+	fn, ok := info.Uses[target].(*types.Func)
+	if !ok || fn.Signature().TypeParams().Len() != 0 {
+		return 0
+	}
+	buf, ok := c.Args[0].(*ast.Ident)
+	if !ok || info.Uses[buf] != sig.Params().At(0) {
+		return 0
+	}
+	for _, arg := range c.Args[1:] {
+		field, ok := arg.(*ast.SelectorExpr)
+		if !ok {
+			return 0
+		}
+		recv, ok := field.X.(*ast.Ident)
+		sel := info.Selections[field]
+		if !ok || info.Uses[recv] != sig.Recv() || sel == nil || sel.Kind() != types.FieldVal || len(sel.Index()) != 1 {
+			return 0
+		}
+	}
+	return f.wordWidth(fn, fn.Signature(), 3)
 }

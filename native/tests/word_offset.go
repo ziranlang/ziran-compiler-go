@@ -20,8 +20,30 @@ func check[I int | uint64](i I, load bool) {
 	write(b, i, 0x123456789abcdef0)
 	fmt.Println(read(b, i))
 }
+
+type writer struct {
+	pos  int
+	word uint64
+	used uint
+}
+
+func store(b []byte, pos int, word uint64) { binary.LittleEndian.PutUint64(b[pos:], word) }
+func (w writer) flush(b []byte) writer {
+	store(b, w.pos, w.word)
+	w.pos += int(w.used >> 3)
+	w.word >>= (w.used &^ 7) & 63
+	w.used &= 7
+	return w
+}
+func flushAt(i int) {
+	w := writer{i, 0x8070605040302010, 37}
+	b := make([]byte, 13, 24)
+	defer func() { fmt.Println(w, b, recover()) }()
+	fmt.Println(w.flush(b))
+}
 func main() {
 	for _, i := range []int{-1 << 63, -1, 0, 1, 5, 6, 13, 14, 1<<63 - 1} {
+		flushAt(i)
 		for _, r := range []bool{true, false} {
 			check(i, r)
 			check(uint64(i), r)
