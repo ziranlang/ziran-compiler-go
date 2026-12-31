@@ -394,11 +394,15 @@ func (f *fn) findBoxed(root ast.Node) {
 		return
 	}
 	var closures []ast.Node
-	taken := map[*types.Var][]func(*flow) level{}
+	type addressUse struct {
+		method *types.Func
+		follow func(*flow) level
+	}
+	taken := map[*types.Var][]addressUse{}
 	shared, changed := map[*types.Var]bool{}, map[*types.Var]bool{}
-	address := func(e ast.Expr, follow func(*flow) level) {
+	address := func(e ast.Expr, method *types.Func, follow func(*flow) level) {
 		if v := f.root(e); v != nil {
-			taken[v] = append(taken[v], follow)
+			taken[v] = append(taken[v], addressUse{method, follow})
 		}
 	}
 	change := func(e ast.Expr) {
@@ -440,16 +444,16 @@ func (f *fn) findBoxed(root ast.Node) {
 			}
 		case *ast.UnaryExpr:
 			if n.Op == token.AND {
-				address(n.X, func(a *flow) level { return a.value(n) })
+				address(n.X, nil, func(a *flow) level { return a.value(n) })
 			}
 		case *ast.SliceExpr:
 			if _, ok := under(subst(f.info.TypeOf(n.X), f.with)).(*types.Array); ok {
-				address(n.X, func(a *flow) level { return a.value(n) })
+				address(n.X, nil, func(a *flow) level { return a.value(n) })
 			}
 		case *ast.SelectorExpr:
 			if s := f.info.Selections[n]; s != nil && s.Kind() == types.MethodVal && !isInterface(s.Recv()) && pointee(s.Recv()) == nil {
 				if m := s.Obj().(*types.Func); m.Signature().Recv() != nil && pointee(m.Signature().Recv().Type()) != nil {
-					address(n.X, func(a *flow) level { return a.method(n, s) })
+					address(n.X, m, func(a *flow) level { return a.method(n, s) })
 				}
 			}
 		case *ast.Ident:
@@ -467,12 +471,6 @@ func (f *fn) findBoxed(root ast.Node) {
 		f.boxed[v] = changed[v] || taken[v] != nil || v.Kind() == types.ResultVar || size(v) > copyLimit
 	}
 	for v, follow := range taken {
-		// With finalizers an addressable object containing pointers needs a
-		// separate lifetime from the slot that holds its address. Aliases keep
-		// the cell alive after the declaring function stops using it.
-		if f.g.callbacks && !pointerless(subst(v.Type(), f.with)) {
-			f.boxed[v] = true
-		}
 		if f.boxed[v] {
 			continue
 		}
@@ -481,8 +479,17 @@ func (f *fn) findBoxed(root ast.Node) {
 		if size(v) > stackLimit {
 			most = escapes
 		}
+		// With finalizers, a private slot is cleared after its last statement.
+		// An alias can outlive that statement, so keep a separate cell unless
+		// each address is borrowed by a method that cannot retain or return it.
+		// The ordinary flow check still rejects method values, go and defer.
+		private := f.g.callbacks && !pointerless(subst(v.Type(), f.with))
 		for _, one := range follow {
-			most = max(most, one(a))
+			if private && (one.method == nil || f.g.leaks(one.method, -1) != stays) {
+				most = escapes
+				break
+			}
+			most = max(most, one.follow(a))
 		}
 		if most != stays {
 			f.boxed[v] = true
