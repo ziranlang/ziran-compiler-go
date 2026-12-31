@@ -283,6 +283,13 @@ func (p *program) check(path string) (*types.Package, error) {
 				selectOS(file, names)
 			}
 		}
+		if item.Standard && path == "os" && filepath.Base(name) == "removeall_at.go" {
+			for _, d := range file.Decls {
+				if fn, ok := d.(*ast.FuncDecl); ok && fn.Recv == nil && fn.Name.Name == "removeAll" {
+					fn.Name.Name = "removeImageTree"
+				}
+			}
+		}
 		if item.Standard && path == "internal/reflectlite" {
 			file.Name.Name = "reflectlite"
 		}

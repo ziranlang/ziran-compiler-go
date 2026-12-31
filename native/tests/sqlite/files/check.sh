@@ -11,11 +11,14 @@ mkdir "$work/go" "$work/zx"
 (cd tests/sqlite && CGO_ENABLED=1 go build -mod=readonly -o "$work/reference" ./files)
 go run . -root "$PWD" -o "$work/files.c" tests/sqlite/files
 "$ZIRAN_ROOT/build/ziran-compile-c99" build "$work/files.c" -o "$work/files.zx"
-SQLITE_TEST_DIR="$work/go" SQLITE_TEST_WRITE=1 "$work/reference" > "$work/go-write"
-SQLITE_TEST_DIR="$work/zx" SQLITE_TEST_WRITE=1 "$ZIRAN_ROOT/ziran" run "$work/files.zx" > "$work/zx-write"
+TMPDIR="$work/go" SQLITE_TEST_DIR="$work/go" SQLITE_TEST_WRITE=1 "$work/reference" > "$work/go-write"
+TMPDIR="$work/zx" ZIRAN_GO_HOST_TMPDIR="$work/zx" \
+  SQLITE_TEST_DIR="$work/zx" SQLITE_TEST_WRITE=1 "$ZIRAN_ROOT/ziran" run "$work/files.zx" > "$work/zx-write"
 SQLITE_TEST_DIR="$work/zx" SQLITE_TEST_WRITE=0 "$work/reference" > "$work/go-read"
 SQLITE_TEST_DIR="$work/go" SQLITE_TEST_WRITE=0 "$ZIRAN_ROOT/ziran" run "$work/files.zx" > "$work/zx-read"
 test ! -e "$work/go/missing.db"
 test ! -e "$work/zx/missing.db"
 diff -u "$work/go-write" "$work/zx-write"
 diff -u "$work/go-read" "$work/zx-read"
+test "$(ls -A "$work/go")" = store.db
+test "$(ls -A "$work/zx")" = store.db

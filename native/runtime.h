@@ -1807,10 +1807,115 @@ static int64_t go_volume_fields(int fd, GoString path, bool by_fd, int64_t *v) {
   go_volume_fields((int)(fd), path, by_fd, (out).p)
 #define gort_syscall_flock(fd, op) go_or_error(flock((int)(fd), (int)(op)))
 
+#ifdef GO_ON_ZX
+#include <ziran_process.h>
+
+/* Only an explicitly selected, caller-owned temporary tree uses process
+ * directory operations. Its parents must remain stable throughout the run. */
+static char *go_host_temp;
+
+static int go_temp_scope(const char *path, bool mutate) {
+  if (!go_host_temp) {
+    return 0;
+  }
+  size_t n = strlen(go_host_temp);
+  if (strncmp(path, go_host_temp, n) || (path[n] && path[n] != '/')) {
+    return 0;
+  }
+  bool child = false;
+  const char *p = path + n;
+  while (*p) {
+    while (*p == '/') {
+      p++;
+    }
+    if (!*p) {
+      break;
+    }
+    const char *part = p;
+    while (*p && *p != '/') {
+      p++;
+    }
+    if (p - part == 2 && part[0] == '.' && part[1] == '.') {
+      return -EINVAL;
+    }
+    if (p - part == 1 && part[0] == '.') {
+      if (mutate && !*p) {
+        return -EINVAL;
+      }
+      continue;
+    }
+    child = true;
+    if (*p) {
+      struct stat parent;
+      char *prefix = go_new_plain(p - path + 1);
+      memcpy(prefix, path, p - path);
+      if (ziran_process_stat(prefix, &parent, 0) < 0) {
+        return -errno;
+      }
+      if (!S_ISDIR(parent.st_mode)) {
+        return -ENOTDIR;
+      }
+    }
+  }
+  return mutate && !child ? -EBUSY : 1;
+}
+#endif
+
+static int64_t gort_os_removeHostTree(GoString path) {
+#ifdef GO_ON_ZX
+  const char *name = go_c_path(path);
+  int scope = go_temp_scope(name, true);
+  if (scope == 1) {
+    return ziran_process_remove_all(name) == 0 ? 1 : -errno;
+  }
+  return scope;
+#else
+  return 0;
+#endif
+}
+
+static int64_t go_mkdir_at(int fd, GoString path, mode_t mode) {
+  const char *name = go_c_path(path);
+#ifdef GO_ON_ZX
+  int scope = fd == AT_FDCWD ? go_temp_scope(name, true) : 0;
+  if (scope) {
+    return scope < 0 ? scope : go_or_error(ziran_process_mkdir(name, mode));
+  }
+#endif
+  return go_or_error(mkdirat(fd, name, mode));
+}
+
+static int64_t go_unlink_at(int fd, GoString path, int flags) {
+  const char *name = go_c_path(path);
+#ifdef GO_ON_ZX
+  int scope = fd == AT_FDCWD ? go_temp_scope(name, true) : 0;
+  if (scope) {
+    if (scope < 0 || (flags && flags != AT_REMOVEDIR)) {
+      return scope < 0 ? scope : -EINVAL;
+    }
+    return go_or_error(flags ? ziran_process_rmdir(name) : ziran_process_unlink(name));
+  }
+#endif
+  return go_or_error(unlinkat(fd, name, flags));
+}
+
 static int64_t go_stat_fields(int fd, GoString path, int flags, bool by_fd,
                               int64_t *v) {
   struct stat st;
-  int result = by_fd ? fstat(fd, &st) : fstatat(fd, go_c_path(path), &st, flags);
+  int result;
+  const char *name = by_fd ? NULL : go_c_path(path);
+#ifdef GO_ON_ZX
+  int scope = !by_fd && fd == AT_FDCWD ? go_temp_scope(name, false) : 0;
+  if (scope) {
+    if (scope < 0 || (flags & ~AT_SYMLINK_NOFOLLOW)) {
+      return scope < 0 ? scope : -EINVAL;
+    }
+    result = ziran_process_stat(name, &st, !(flags & AT_SYMLINK_NOFOLLOW));
+  } else
+#endif
+  {
+    result = by_fd ? fstat(fd, &st) : fstatat(fd, name, &st, flags);
+  }
   if (result < 0) {
     return -errno;
   }
@@ -1873,7 +1978,7 @@ static int64_t gort_syscall_splice(int64_t in, int64_t *from, int64_t out, int64
 #define gort_internal_syscall_unix_readlinkAt(fd, path, b)                             \
   go_or_error(readlinkat((int)(fd), go_c_path(path), (char *)(b).p, (size_t)(b).n))
 #define gort_syscall_mkdirAt(fd, path, mode)                                           \
-  go_or_error(mkdirat((int)(fd), go_c_path(path), (mode_t)(mode)))
+  go_mkdir_at((int)(fd), path, (mode_t)(mode))
 #define gort_syscall_chmodAt(fd, path, mode, flags)                                    \
   go_or_error(fchmodat((int)(fd), go_c_path(path), (mode_t)(mode), (int)(flags)))
 #define gort_syscall_fchownat(fd, path, uid, gid, flags)                               \
@@ -1907,7 +2012,7 @@ static int64_t gort_internal_syscall_unix_setTimesAt(int64_t fd, GoString path,
 #define gort_syscall_symlinkAt gort_internal_syscall_unix_symlinkAt
 #define gort_syscall_unlinkAt gort_internal_syscall_unix_unlinkAt
 #define gort_internal_syscall_unix_unlinkAt(fd, path, flags)                           \
-  go_or_error(unlinkat((int)(fd), go_c_path(path), (int)(flags)))
+  go_unlink_at((int)(fd), path, (int)(flags))
 #define gort_syscall_renameAt(from, old, to, path)                                     \
   go_or_error(renameat((int)(from), go_c_path(old), (int)(to), go_c_path(path)))
 #define gort_internal_syscall_unix_linkAt(from, old, to, path, flags)                  \
@@ -2435,6 +2540,23 @@ static int64_t go_cwd(char *buf, size_t size) {
  * temporary directory once. Leave TMPDIR and later removals to the program. */
 static void gort_os_initFileSpace(void) {
 #ifdef GO_ON_ZX
+  const char *root = getenv("ZIRAN_GO_HOST_TMPDIR");
+  if (root && *root) {
+    size_t n = strlen(root);
+    go_host_temp = malloc(n + 1);
+    if (!go_host_temp) {
+      go_fatal("os: out of memory");
+    }
+    memcpy(go_host_temp, root, n + 1);
+    const char *tmp = getenv("TMPDIR");
+    if (!tmp || strcmp(tmp, go_host_temp) || go_host_temp[0] != '/' ||
+        go_host_temp[n - 1] == '/' || strstr(go_host_temp, "//") ||
+        strstr(go_host_temp, "/../") || strstr(go_host_temp, "/./") ||
+        !strcmp(strrchr(go_host_temp, '/'), "/..") ||
+        !strcmp(strrchr(go_host_temp, '/'), "/.")) {
+      go_fatal("os: ZIRAN_GO_HOST_TMPDIR must match a clean absolute TMPDIR");
+    }
+  }
   if (mkdir("/tmp", 01777) != 0 && errno != EEXIST) {
     go_fatal("os: cannot initialize /tmp");
   }

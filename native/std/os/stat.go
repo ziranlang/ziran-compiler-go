@@ -126,3 +126,26 @@ func Readlink(name string) (string, error) {
 	}
 	return target, nil
 }
+
+// Zero selects the toolchain's descriptor-relative implementation. Process
+// paths return success or a negative errno without retrying in the image.
+func removeHostTree(path string) int
+
+func removeAll(path string) error {
+	if endsWithDot(path) {
+		return &PathError{Op: "RemoveAll", Path: path, Err: syscall.EINVAL}
+	}
+	for i := 0; i < len(path); i++ {
+		if path[i] == 0 {
+			return &PathError{Op: "RemoveAll", Path: path, Err: syscall.EINVAL}
+		}
+	}
+	status := removeHostTree(path)
+	if status == 0 {
+		return removeImageTree(path)
+	}
+	if status < 0 && syscall.Errno(-status) != syscall.ENOENT {
+		return &PathError{Op: "RemoveAll", Path: path, Err: syscall.Errno(-status)}
+	}
+	return nil
+}

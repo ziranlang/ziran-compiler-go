@@ -200,3 +200,13 @@ Run `bash tests/sqlite/files/check.sh` from this directory to check file
 interoperability. The script exchanges databases between independent Go
 and ZX processes and compares their output, including failed opens, foreign
 key violations, lock contention and attempted writes on a read-only connection.
+
+### SQLite tests in a process temporary directory
+
+For a private, caller-owned tree with stable parents, set `ZIRAN_GO_HOST_TMPDIR`
+and `TMPDIR` to the same clean absolute directory before launching the image.
+This selects process stat, lstat, mkdir, unlink, rmdir and recursive removal
+for that tree. The caller creates and removes the root. Other paths and
+ordinary Go file descriptors still use the image filesystem. This setting
+does not mount a directory or enable arbitrary host `os.Open` calls.
+`bash tests/sqlite/files/check.sh` verifies this path with real SQLite files.
