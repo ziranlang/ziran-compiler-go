@@ -2,9 +2,11 @@
 package sqlite3
 
 import (
+	"context"
 	"database/sql"
 	"database/sql/driver"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"syscall"
@@ -129,12 +131,12 @@ func (c *SQLiteConn) Close() error {
 	return nil
 }
 
-func (c *SQLiteConn) Prepare(query string) (driver.Stmt, error) {
+func (c *SQLiteConn) nextStatement(query string) (*SQLiteStmt, string, error) {
 	if c.db == 0 {
-		return nil, driver.ErrBadConn
+		return nil, "", driver.ErrBadConn
 	}
 	if strings.IndexByte(query, 0) >= 0 {
-		return nil, errors.New("sqlite3: NUL in statement")
+		return nil, "", errors.New("sqlite3: NUL in statement")
 	}
 	s := &SQLiteStmt{conn: c}
 	if handles := c.idle[query]; len(handles) > 0 {
@@ -147,21 +149,83 @@ func (c *SQLiteConn) Prepare(query string) (driver.Stmt, error) {
 			c.idle[query] = handles[:last]
 		}
 		c.cached--
-		return s, nil
+		return s, "", nil
 	}
 	var used int
 	if err := c.failure(prepare(c.db, query, &s.handle, &used)); err != nil {
+		return nil, "", err
+	}
+	tail := strings.TrimSpace(query[used:])
+	if s.handle == 0 {
+		return nil, tail, nil
+	}
+	if tail == "" {
+		s.query = query
+	}
+	return s, tail, nil
+}
+
+func (c *SQLiteConn) Prepare(query string) (driver.Stmt, error) {
+	s, tail, err := c.nextStatement(query)
+	if err != nil {
 		return nil, err
 	}
-	if s.handle == 0 {
+	if s == nil {
 		return nil, errors.New("sqlite3: empty statement")
 	}
-	if strings.TrimSpace(query[used:]) != "" {
+	if tail != "" {
 		s.Close()
-		return nil, errors.New("sqlite3: multiple statements are unsupported")
+		return nil, errors.New("sqlite3: multiple statements in Prepare are unsupported")
 	}
-	s.query = query
 	return s, nil
+}
+
+// Let SQLite parse each statement after the preceding one has executed.
+// Trigger bodies and quoted strings can contain semicolons, and a later
+// statement can refer to a table created earlier in the batch.
+func (c *SQLiteConn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
+	values := make([]driver.Value, len(args))
+	for i, arg := range args {
+		if arg.Name != "" {
+			return nil, errors.New("sqlite3: named parameters are unsupported")
+		}
+		values[i] = arg.Value
+	}
+	var result driver.Result = SQLiteResult{}
+	for query != "" {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		s, tail, err := c.nextStatement(query)
+		if err != nil {
+			return nil, err
+		}
+		if len(tail) >= len(query) {
+			if s != nil {
+				s.Close()
+			}
+			return nil, errors.New("sqlite3: parser made no progress")
+		}
+		query = tail
+		if s == nil {
+			continue
+		}
+		n := s.NumInput()
+		if n > len(values) {
+			s.Close()
+			return nil, fmt.Errorf("not enough args to execute query: want %d got %d", n, len(args))
+		}
+		result, err = s.Exec(values[:n])
+		closeErr := s.Close()
+		if err != nil {
+			return nil, err
+		}
+		if closeErr != nil {
+			return nil, closeErr
+		}
+		values = values[n:]
+	}
+	return result, nil
 }
 
 func (c *SQLiteConn) command(query string) error {

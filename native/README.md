@@ -175,7 +175,8 @@ entries stable while opening. File creation and locking follow the SQLite
 provider's `openAt` rules. Mesh uses `_busy_timeout`, `_foreign_keys`,
 `_recursive_triggers`, `_query_only` and `_stmt_cache_size`. Idle statements
 are reset, cleared and cached per connection up to the requested limit.
-Extensions, multiple statements per call, declared date conversions and
+`ExecContext` processes SQL batches using SQLite’s statement boundaries.
+Extensions, multiple statements in `Prepare`, declared date conversions and
 interrupting an in-progress step remain
 outside this coverage. `database/sql` handles cancellation before execution.
 Use the SDK launcher so it loads the SQLite provider for the saved image.

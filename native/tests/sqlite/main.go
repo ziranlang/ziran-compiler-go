@@ -65,6 +65,16 @@ func main() {
 	check(rows.Err())
 	check(rows.Close())
 	fmt.Println(kept)
+	_, err = db.Exec(`CREATE TABLE audit(msg TEXT);
+ CREATE TRIGGER audit_insert AFTER INSERT ON items BEGIN
+ INSERT INTO audit VALUES('a;b'); INSERT INTO audit VALUES(new.label); END;
+ INSERT INTO items(label) VALUES(?); INSERT INTO audit VALUES(?);`, "triggered", "last")
+	check(err)
+	_, err = db.Exec(`INSERT INTO items(label) VALUES('triggered'); DELETE FROM audit;`)
+	fmt.Println(err != nil)
+	var messages string
+	check(db.QueryRow("SELECT group_concat(msg, ',') FROM audit").Scan(&messages))
+	fmt.Println(messages)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	_, err = db.ExecContext(ctx, "DELETE FROM items")
