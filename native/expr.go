@@ -683,9 +683,7 @@ func (f *fn) index(e *ast.IndexExpr) string {
 		count, items = fmt.Sprint(under(u.Elem()).(*types.Array).Len()), base+"->v"
 		f.line("GO_CHECK(%s);", base)
 	}
-	if !(f.info.Types[e.Index].Value != nil && count[0] >= '0' && count[0] <= '9') {
-		f.bound(e.Index, i, count)
-	}
+	f.bound(e, i, count)
 	return elementAt(items, i, f.t(e))
 }
 
@@ -698,8 +696,38 @@ func elementAt(items, i string, elem types.Type) string {
 	return items + "[" + i + "]"
 }
 
-func (f *fn) bound(index ast.Expr, i, n string) {
-	f.line("GO_BOUND(%s, %s, %t);", i, n, basicInfo(f.t(index))&types.IsUnsigned != 0)
+// An array's length is fixed even through a pointer. Skip only the index
+// check when every possible value fits. The pointer still needs a nil check.
+func (f *fn) fitsArray(index ast.Expr, length int64) bool {
+	if f.info.Types[index].Value != nil {
+		return true // Go checks constant array indices during type checking.
+	}
+	if t := f.t(index); basicInfo(t)&types.IsUnsigned != 0 {
+		if bits := sizes.Sizeof(t) * 8; bits < 63 && length >= 1<<bits {
+			return true
+		}
+	}
+	if x, ok := ast.Unparen(index).(*ast.BinaryExpr); ok && x.Op == token.AND {
+		for _, side := range []ast.Expr{x.X, x.Y} {
+			if v := f.info.Types[side].Value; v != nil {
+				if mask, exact := constant.Int64Val(v); exact && mask >= 0 && mask < length {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func (f *fn) bound(e *ast.IndexExpr, i, n string) {
+	t := f.t(e.X)
+	if p := pointee(t); p != nil {
+		t = p
+	}
+	if a, ok := under(t).(*types.Array); ok && f.fitsArray(e.Index, a.Len()) {
+		return
+	}
+	f.line("GO_BOUND(%s, %s, %t);", i, n, basicInfo(f.t(e.Index))&types.IsUnsigned != 0)
 }
 
 // Preserve the signedness of each bound until we know which one failed.

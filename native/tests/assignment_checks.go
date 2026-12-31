@@ -18,6 +18,19 @@ func filled() (int, any, int, int) {
 }
 
 func main() {
+	type octet uint8
+	var table [256]int
+	var small [255]int
+	var nilTable *[256]int
+	last, negative := octet(255), -1
+	table[last], table[negative&15] = 42, 7
+	fmt.Println((&table)[last], table[15&negative])
+	trap(func() { _ = small[last] })
+	trap(func() { _ = table[:10][last] })
+	trap(func() { _ = nilTable[last] })
+	trap(func() { _ = table[negative&-1] })
+	trap(func() { _ = table[negative&256] })
+
 	fmt.Println(filled())
 	var p *counter
 	var c interface{ Count() int } = p

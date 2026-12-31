@@ -505,7 +505,7 @@ func (f *fn) lazy(e ast.Expr) func() string {
 		i := f.tmp(types.Default(f.t(x.Index)), f.expr(x.Index))
 		return func() string {
 			f.traceAt(x.Lbrack)
-			f.bound(x.Index, i, count)
+			f.bound(x, i, count)
 			return elementAt(base(), i, f.t(x))
 		}
 	}
