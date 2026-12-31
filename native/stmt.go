@@ -177,18 +177,31 @@ func (f *fn) conditional(s *ast.IfStmt) {
 	f.line("}")
 }
 
-// Record the code separately from the environment. Each execution of a
-// declaration in a loop can capture different values with the same code.
+// Record facts about locals whose values cannot change through aliases.
 func (f *fn) initializer(lhs, rhs ast.Expr) string {
-	lit, literal := ast.Unparen(rhs).(*ast.FuncLit)
 	id, named := lhs.(*ast.Ident)
-	if !literal || !named || f.mutable == nil {
+	if !named || f.mutable == nil {
 		return f.expr(rhs)
 	}
 	v, ok := f.info.Defs[id].(*types.Var)
 	if !ok || f.mutable[v] {
 		return f.expr(rhs)
 	}
+	if slice, ok := ast.Unparen(rhs).(*ast.SliceExpr); ok {
+		if _, ok := under(v.Type()).(*types.Slice); ok {
+			if n := f.sliceLength(slice); n > 0 {
+				if f.lengths == nil {
+					f.lengths = map[types.Object]int64{}
+				}
+				f.lengths[v] = n
+			}
+		}
+	}
+	lit, literal := ast.Unparen(rhs).(*ast.FuncLit)
+	if !literal {
+		return f.expr(rhs)
+	}
+	// Each execution in a loop can capture different values with the same code.
 	value, target := f.literalFunction(lit)
 	if f.fixed == nil {
 		f.fixed = map[types.Object]fixedLiteral{}

@@ -660,13 +660,17 @@ func (f *fn) index(e *ast.IndexExpr) string {
 	}
 	mark := len(f.out)
 	i := f.expr(e.Index)
-	if len(f.out) > mark && simple(base) && !strings.HasPrefix(base, "t_") {
+	if len(f.out) > mark && simple(base) && !strings.HasPrefix(base, "t_") && f.localLength(e.X) == 0 {
 		if _, isArray := under(t).(*types.Array); !isArray {
 			f.hold2(mark, &base, t)
 		}
 	}
 	if !simple(i) && f.info.Types[e.Index].Value == nil {
 		i = f.tmp(types.Default(f.t(e.Index)), i)
+	}
+	// A proven slice access cannot panic, so it needs no panic site either.
+	if length := f.localLength(e.X); length > 0 && f.fitsArray(e.Index, length) {
+		return elementAt(base+".p", i, f.t(e))
 	}
 	f.traceAt(e.Lbrack)
 	count, items := "", ""
@@ -697,11 +701,55 @@ func elementAt(items, i string, elem types.Type) string {
 	return items + "[" + i + "]"
 }
 
-// An array's length is fixed even through a pointer. Skip only the index
-// check when every possible value fits. The pointer still needs a nil check.
+// A successful slice with constant bounds or matching i:i+n bounds has
+// a fixed length. The slice expression itself still checks both bounds.
+func (f *fn) sliceLength(e *ast.SliceExpr) int64 {
+	integer := func(x ast.Expr) int64 {
+		if v := f.info.Types[x].Value; v != nil {
+			if n, ok := constant.Int64Val(constant.ToInt(v)); ok {
+				return n
+			}
+		}
+		return -1
+	}
+	if e.Low == nil {
+		return integer(e.High)
+	}
+	if lo := integer(e.Low); lo >= 0 {
+		if hi := integer(e.High); hi >= lo {
+			return hi - lo
+		}
+		return 0
+	}
+	lo, ok := ast.Unparen(e.Low).(*ast.Ident)
+	if !ok || !types.Identical(f.t(lo), types.Typ[types.Int]) {
+		return 0
+	}
+	v, ok := f.info.Uses[lo].(*types.Var)
+	if !ok || v.Parent() == nil || v.Parent() == v.Pkg().Scope() || f.boxed[v] {
+		return 0
+	}
+	if add, ok := ast.Unparen(e.High).(*ast.BinaryExpr); ok && add.Op == token.ADD {
+		if id, ok := ast.Unparen(add.X).(*ast.Ident); ok && f.info.Uses[lo] == f.info.Uses[id] {
+			return integer(add.Y)
+		}
+	}
+	return 0
+}
+
+func (f *fn) localLength(x ast.Expr) int64 {
+	if id, ok := ast.Unparen(x).(*ast.Ident); ok {
+		return f.lengths[f.info.Uses[id]]
+	}
+	return 0
+}
+
+// Skip the index check only when every possible value fits. A pointer
+// to an array still needs a nil check.
 func (f *fn) fitsArray(index ast.Expr, length int64) bool {
-	if f.info.Types[index].Value != nil {
-		return true // Go checks constant array indices during type checking.
+	if v := f.info.Types[index].Value; v != nil {
+		i, exact := constant.Int64Val(constant.ToInt(v))
+		return exact && i >= 0 && i < length
 	}
 	if t := f.t(index); basicInfo(t)&types.IsUnsigned != 0 {
 		if bits := sizes.Sizeof(t) * 8; bits < 63 && length >= 1<<bits {
@@ -721,6 +769,9 @@ func (f *fn) fitsArray(index ast.Expr, length int64) bool {
 }
 
 func (f *fn) bound(e *ast.IndexExpr, i, n string) {
+	if length := f.localLength(e.X); length > 0 && f.fitsArray(e.Index, length) {
+		return
+	}
 	t := f.t(e.X)
 	if p := pointee(t); p != nil {
 		t = p

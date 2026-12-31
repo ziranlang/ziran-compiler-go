@@ -78,6 +78,7 @@ type fn struct {
 	sig      *types.Signature
 	names    map[types.Object]string
 	mutable  map[*types.Var]bool
+	lengths  map[types.Object]int64        // Immutable slice headers with a known length.
 	fixed    map[types.Object]fixedLiteral // Immutable locals initialized with a function literal.
 	boxed    map[types.Object]bool         // See findBoxed.
 	results  []string
