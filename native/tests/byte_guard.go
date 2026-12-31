@@ -1,0 +1,50 @@
+package main
+
+import "fmt"
+
+var calls, slow int
+
+func text(s string) string {
+	calls = calls*10 + 1
+	return s
+}
+
+func offset(i int64) int64 {
+	calls = calls*10 + 2
+	return i
+}
+
+func classify(s string, i int64) int {
+	b := s[i]
+	if b < 128 {
+		if b == '_' || (b >= '0' && b <= '9') {
+			return 1
+		}
+		return -1
+	}
+	slow++
+	return int(b)
+}
+
+func lower(s string, i uint8) bool {
+	c := s[i]
+	if c >= 'a' {
+		return c <= 'z'
+	}
+	return false
+}
+
+func check(s string, i int64) {
+	calls = 0
+	defer func() { fmt.Println(recover() != nil, calls, slow) }()
+	fmt.Println(classify(text(s), offset(i)), lower(s, uint8(i)))
+}
+
+func main() {
+	const s = "_09az\x00\x80\xff"
+	for i := -1; i <= len(s); i++ {
+		check(s, int64(i))
+	}
+	check("", 0)
+	check(s, 1<<62)
+}

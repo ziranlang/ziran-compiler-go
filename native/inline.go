@@ -109,7 +109,83 @@ func (f *fn) inlineScalar(obj *types.Func, name string, args []string) string {
 		}
 		return f.profiledScalar(name, "", args, rotate(width, args[0], args[1]))
 	}
-	return f.inlineReturn(f.g.home[obj.Pkg()].info, sig, decl.Body, name, "", args)
+	info := f.g.home[obj.Pkg()].info
+	if len(decl.Body.List) > 1 {
+		return f.inlineByteGuard(info, sig, decl.Body, name, args)
+	}
+	return f.inlineReturn(info, sig, decl.Body, name, "", args)
+}
+
+// Inline a byte classifier's first branch when it can return using only the
+// byte it just read. Keep the real frame for bounds failures and slow paths.
+func (f *fn) inlineByteGuard(info *types.Info, sig *types.Signature, body *ast.BlockStmt, name string, args []string) string {
+	if len(args) != 2 || len(body.List) < 3 || !isString(sig.Params().At(0).Type()) ||
+		basicInfo(sig.Params().At(1).Type())&types.IsInteger == 0 || basicInfo(sig.Results().At(0).Type())&(types.IsInteger|types.IsBoolean) == 0 {
+		return ""
+	}
+	a, ok := body.List[0].(*ast.AssignStmt)
+	if !ok || a.Tok != token.DEFINE || len(a.Lhs) != 1 || len(a.Rhs) != 1 {
+		return ""
+	}
+	id, ok := a.Lhs[0].(*ast.Ident)
+	if !ok || info.Defs[id] == nil {
+		return ""
+	}
+	read, ok := ast.Unparen(a.Rhs[0]).(*ast.IndexExpr)
+	param := func(e ast.Expr, i int) bool {
+		x, ok := ast.Unparen(e).(*ast.Ident)
+		return ok && info.Uses[x] == sig.Params().At(i)
+	}
+	if !ok || !param(read.X, 0) || !param(read.Index, 1) {
+		return ""
+	}
+	leaf := &fn{g: f.g, info: info, names: map[types.Object]string{info.Defs[id]: "octet"}}
+	budget := 24
+	guard, ok := body.List[1].(*ast.IfStmt)
+	if !ok || guard.Init != nil || !leaf.scalarExpr(guard.Cond, &budget) {
+		return ""
+	}
+	list := guard.Body.List
+	var cond, yes ast.Expr
+	if len(list) == 2 {
+		branch, ok := list[0].(*ast.IfStmt)
+		if !ok || branch.Init != nil || branch.Else != nil || !leaf.scalarExpr(branch.Cond, &budget) {
+			return ""
+		}
+		cond, yes = branch.Cond, leaf.scalarReturn(branch.Body.List, &budget)
+		if yes == nil {
+			return ""
+		}
+		list = list[1:]
+	}
+	last := leaf.scalarReturn(list, &budget)
+	if last == nil {
+		return ""
+	}
+	for i, arg := range args {
+		if !simple(arg) {
+			args[i] = f.tmp(sig.Params().At(i).Type(), arg)
+		}
+	}
+	s, i := args[0], args[1]
+	leaf.names[info.Defs[id]] = s + ".p[" + i + "]"
+	test, result := leaf.expr(guard.Cond), leaf.expr(last)
+	if cond != nil {
+		result = fmt.Sprintf("(%s ? %s : %s)", leaf.expr(cond), leaf.expr(yes), result)
+	}
+	if len(leaf.out) != 0 {
+		return ""
+	}
+	return fmt.Sprintf("(%s(uint64_t)%s < (uint64_t)%s.n && (%s) ? %s : %s(%s, %s))", f.unprofiled(), i, s, test, result, name, s, i)
+}
+
+func (f *fn) scalarReturn(list []ast.Stmt, budget *int) ast.Expr {
+	if len(list) == 1 {
+		if ret, ok := list[0].(*ast.ReturnStmt); ok && len(ret.Results) == 1 && f.scalarExpr(ret.Results[0], budget) {
+			return ret.Results[0]
+		}
+	}
+	return nil
 }
 
 func noInline(decl *ast.FuncDecl) bool {
