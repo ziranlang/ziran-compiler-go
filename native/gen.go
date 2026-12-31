@@ -315,7 +315,8 @@ func generate(p *program, main *pkg, header string, sources *sourceMap, callback
 		header = "#define GO_HAS_EVENTS 1\n" + header
 	}
 	if used("readProfile") {
-		header = "#define GO_HAS_PROFILE 1\n" + header
+		rate := runtime.types.Scope().Lookup("MemProfileRate").(*types.Var)
+		header = "#define GO_HAS_PROFILE 1\n#define GO_PROFILE_RATE " + g.globals[rate] + "\n" + header
 	}
 	if used("watch") || used("unwatch") {
 		header = "#define GO_HAS_CALLBACKS 1\n" + header
@@ -542,8 +543,7 @@ func (g *gen) functionAt(object *types.Func, with map[*types.TypeParam]types.Typ
 	if qualified(object) == "runtime.readProfile" {
 		// Allocation sampling reads the Go variable even if the program never
 		// names it. Retain its initializer along with the profiler.
-		rate := g.global(object.Pkg().Scope().Lookup("MemProfileRate").(*types.Var))
-		fmt.Fprintf(&g.code, "static int64_t go_profile_rate(void) { return %s; }\n", rate)
+		g.global(object.Pkg().Scope().Lookup("MemProfileRate").(*types.Var))
 	}
 	decl := g.declared[object]
 	if decl == nil {

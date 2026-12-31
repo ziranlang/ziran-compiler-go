@@ -16,7 +16,8 @@ func allocate() {
 func another() { other = new([8192]byte) }
 
 func main() {
-	runtime.MemProfileRate = 1
+	rate := &runtime.MemProfileRate
+	*rate = 1
 	allocate()
 	for i := 1; i < len(kept); i++ {
 		kept[i] = nil

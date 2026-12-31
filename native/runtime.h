@@ -148,6 +148,15 @@ static void go_trace_value(GoAny value);
 #include <ziran.h>
 #endif
 
+#ifdef GO_SITE_COUNT
+typedef struct GoTrace {
+  struct GoTrace *outer;
+  volatile uint32_t pc;
+} GoTrace;
+
+static GoTrace *go_top;
+#endif
+
 #include "heap.h"
 
 static uint64_t go_zerobase;
@@ -214,13 +223,6 @@ typedef struct {
 
 static const GoSite go_sites[GO_SITE_COUNT];
 static uint64_t go_function_pc(int32_t code);
-
-typedef struct GoTrace {
-  struct GoTrace *outer;
-  volatile uint32_t pc;
-} GoTrace;
-
-static GoTrace *go_top;
 
 static int64_t gort_runtime_tracePCs(int64_t skip, uint64_t *pcs, int64_t n) {
   GoTrace *at = go_top;

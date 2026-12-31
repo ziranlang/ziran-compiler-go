@@ -1,6 +1,5 @@
 /* Allocation samples are weak references. The tables live outside the Go heap
  * and never allocate Go memory, including while reading the profile. */
-static int64_t go_profile_rate(void);
 
 enum { GO_PROFILE_BUCKETS = 1024 };
 
@@ -34,25 +33,7 @@ static double go_profile_distance(int64_t rate) {
   return -log(u) * (double)rate;
 }
 
-static void go_profile_alloc(uint32_t offset) {
-  static int64_t previous;
-  static double remaining;
-  int64_t rate = go_profile_rate();
-  if (rate != previous) {
-    previous = rate;
-    remaining = rate > 1 ? go_profile_distance(rate) : 0;
-  }
-  if (rate <= 0 || !go_top) {
-    return;
-  }
-  uint32_t size = go_pages[offset >> GO_PAGE_BITS]->size;
-  if (rate > 1) {
-    remaining -= size;
-    if (remaining > 0) {
-      return;
-    }
-    remaining = go_profile_distance(rate);
-  }
+static void go_profile_alloc(uint32_t offset, uint32_t size) {
   uint64_t pcs[32] = {0};
   int64_t n = gort_runtime_tracePCs(0, pcs, 32);
   uint64_t hash = size;

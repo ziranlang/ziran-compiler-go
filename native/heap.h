@@ -41,7 +41,12 @@ typedef struct {
 static GoRun go_runs[2][GO_CLASSES];
 static GoRun go_tiny;
 #ifdef GO_HAS_PROFILE
-static void go_profile_alloc(uint32_t offset);
+#ifndef GO_PROFILE_RATE
+#error "Rebuild the Go frontend to supply runtime.MemProfileRate"
+#endif
+static int64_t GO_PROFILE_RATE;
+static double go_profile_distance(int64_t rate);
+static void go_profile_alloc(uint32_t offset, uint32_t size);
 static void go_profile_sweep(void);
 #endif
 static GoSpan *go_spans[2][GO_CLASSES]; /* Those not swept completely. */
@@ -496,7 +501,24 @@ static inline uint32_t go_take_offset(int64_t size, bool plain) {
     offset = go_block(size, plain);
   }
 #ifdef GO_HAS_PROFILE
-  go_profile_alloc(offset);
+  /* Test the sampling interval here so ordinary allocations need neither
+   * a function call nor space for a stack trace. Count a tiny block once. */
+  static int64_t previous;
+  static double remaining;
+  int64_t rate = GO_PROFILE_RATE;
+  if (rate != previous) {
+    previous = rate;
+    remaining = rate > 1 ? go_profile_distance(rate) : 0;
+  }
+  if (rate > 0 && go_top) {
+    uint32_t bytes = go_pages[offset >> GO_PAGE_BITS]->size;
+    if (rate == 1 || (remaining -= bytes) <= 0) {
+      if (rate > 1) {
+        remaining = go_profile_distance(rate);
+      }
+      go_profile_alloc(offset, bytes);
+    }
+  }
 #endif
   return offset;
 }
