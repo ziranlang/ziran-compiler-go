@@ -23,11 +23,7 @@ func (f *fn) braces(list []ast.Stmt) {
 }
 
 func (f *fn) stmt(s ast.Stmt) {
-	// Blocks have no executable code of their own. conditional records
-	// both the initializer and the condition at their actual locations.
-	switch s.(type) {
-	case *ast.EmptyStmt, *ast.BlockStmt, *ast.IfStmt:
-	default:
+	if f.entry != 0 && f.traceStatement(s) {
 		f.traceAt(s.Pos())
 	}
 	if f.g.callbacks {
@@ -139,7 +135,9 @@ func (f *fn) conditional(s *ast.IfStmt) {
 		if s.Init != nil {
 			f.stmt(s.Init)
 		}
-		f.traceAt(s.Cond.Pos())
+		if f.entry != 0 && !f.plainScalar(s.Cond) {
+			f.traceAt(s.Cond.Pos())
+		}
 		next, chain := s.Else.(*ast.IfStmt)
 		// Avoid lowering platform-specific calls in a branch Go proves dead.
 		if v := f.info.Types[s.Cond].Value; v != nil && v.Kind() == constant.Bool {
@@ -819,6 +817,14 @@ func (f *fn) loop(s *ast.ForStmt, label string) {
 		f.line("uint32_t %s = 0;", poll)
 	}
 	checkpoint := func() {
+		// A simple bounded loop has no scheduler call at its checkpoint.
+		// Only an active CPU sampler needs the loop PC there.
+		if f.entry != 0 && poll == "" && len(own) == 0 && f.plainScalar(s.Cond) {
+			f.line("if (GO_CPU_ACTIVE) {")
+			f.sampleAt(s.Pos())
+			f.line("}")
+			return
+		}
 		f.sampleAt(s.Pos())
 		if poll != "" {
 			f.line("if ((++%s & 16383u) == 0 && (go_first || go_timer_count || go_poll_waiters || go_signal_event)) gort_runtime_Gosched();", poll)

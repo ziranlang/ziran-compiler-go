@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"go/ast"
 	"go/token"
 	"go/types"
 	"regexp"
@@ -76,6 +77,37 @@ func (f *fn) traceStart(symbol, name string, pos token.Pos) {
 	f.line("GoTrace trace = {go_top, %d};", f.entry)
 	f.line("go_top = &trace;")
 	f.line("go_cpu_poll();")
+}
+
+// Between sampling sites only code that can call, panic, allocate or yield
+// can expose a changed PC. Preserve all executable sites for fault handlers.
+func (f *fn) plainScalar(e ast.Expr) bool {
+	budget := 32
+	return !f.g.faults && f.scalarExpr(e, &budget)
+}
+
+func (f *fn) traceStatement(s ast.Stmt) bool {
+	switch s := s.(type) {
+	case *ast.EmptyStmt, *ast.BlockStmt, *ast.IfStmt:
+		// conditional handles its initializer and condition separately.
+		return false
+	case *ast.BranchStmt:
+		return f.g.faults || f.over != nil
+	case *ast.IncDecStmt:
+		return !f.plainScalar(s.X)
+	case *ast.AssignStmt:
+		if len(s.Lhs) != 1 || len(s.Rhs) != 1 || s.Tok != token.ASSIGN && s.Tok != token.DEFINE {
+			return true
+		}
+		id, ok := s.Lhs[0].(*ast.Ident)
+		if !ok || id.Name == "_" {
+			return true
+		}
+		v := f.info.ObjectOf(id)
+		// A declaration can allocate a captured cell or box an interface.
+		return v == nil || f.boxed[v] || basicInfo(f.t(id))&(types.IsInteger|types.IsBoolean) == 0 || !f.plainScalar(s.Rhs[0])
+	}
+	return true
 }
 
 // A single generated temporary declaration, with no labels or nested blocks.
