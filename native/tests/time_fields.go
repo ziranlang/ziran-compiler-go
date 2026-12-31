@@ -6,6 +6,24 @@ import (
 )
 
 func main() {
+	for _, date := range [][7]int{
+		{0, 1, 1}, {1970, 1, 1}, {2000, 2, 29}, {1900, 2, 29}, {9999, 12, 31, 23, 59, 59, 999999999},
+		{-1, 1, 1}, {10000, 1, 1}, {2026, 13, 0}, {2026, 1, 1, 24, -1, 60, 1000000000},
+	} {
+		for _, loc := range []*time.Location{time.UTC, time.FixedZone("east", 3600)} {
+			t := time.Date(date[0], time.Month(date[1]), date[2], date[3], date[4], date[5], date[6], loc)
+			fmt.Println(t.Unix(), t.Nanosecond(), t.Location() == loc, t == t.UTC())
+		}
+	}
+	original := time.UTC
+	time.UTC = time.FixedZone("other", -7200)
+	fmt.Println(time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC).Unix())
+	time.UTC = original
+	saved := *original
+	*original = *time.FixedZone("replacement", 5400)
+	unix := time.Date(2000, 1, 1, 0, 0, 0, 0, original).Unix()
+	*original = saved
+	fmt.Println(unix)
 	for _, stamp := range []string{"0000-02-29T00:00:00", "1900-02-29T01:02:03", "2000-02-29T23:59:59", "2025-12-01 00:00:00", "2025-01-01T1:02:03", "", "x"} {
 		for _, suffix := range []string{"Z", ".Z", ".1Z", ".0001Z", ".123456789Z", ".999999999Z", ".0000000011Z", ".12xZ", ".9\xffZ", ",12Z", ".4+01:30", "-07:00", "+00:00", "-00:00", ".+04:00", ".000000001-23:59", ".1234567890+01:00", "+24:00", "-05:60", "+6x:00", ""} {
 			value := stamp + suffix

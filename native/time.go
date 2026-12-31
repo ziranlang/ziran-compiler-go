@@ -1,6 +1,53 @@
 package main
 
-import "go/types"
+import (
+	"go/constant"
+	"go/types"
+)
+
+// UTC dates with normalized clock fields need neither the five norm calls
+// nor a zone transition lookup. Keep the calendar arithmetic and Time
+// construction in the toolchain, including its special UTC representation.
+func (f *fn) utcDate(obj *types.Func) {
+	sig, scope := obj.Signature(), obj.Pkg().Scope()
+	utc, u := scope.Lookup("utcLoc").(*types.Var)
+	days, d := scope.Lookup("dateToAbsDays").(*types.Func)
+	unix, x := scope.Lookup("unixTime").(*types.Func)
+	epoch, e := scope.Lookup("absoluteToUnix").(*types.Const)
+	if !u || !d || !x || !e || sig.Recv() != nil || sig.Params().Len() != 8 || sig.Results().Len() != 1 ||
+		!types.Identical(sig.Params().At(7).Type(), types.NewPointer(utc.Type())) ||
+		days.Signature().Params().Len() != 3 || unix.Signature().Params().Len() != 2 {
+		return
+	}
+	offset, exact := constant.Int64Val(epoch.Val())
+	if !exact || offset%86400 != 0 {
+		return
+	}
+	zone, path, _ := types.LookupFieldOrMethod(utc.Type(), false, obj.Pkg(), "zone")
+	set, _, _ := types.LookupFieldOrMethod(types.NewPointer(sig.Results().At(0).Type()), false, obj.Pkg(), "setLoc")
+	setLoc, ok := set.(*types.Func)
+	if !ok || zone == nil || len(path) != 1 {
+		return
+	}
+	if _, ok := under(zone.Type()).(*types.Slice); !ok {
+		return
+	}
+	// UTC is exported and can be reassigned. Even the original location
+	// can be overwritten through a pointer, so check its zone table too.
+	name := f.g.global(utc)
+	zones, _ := f.field(name, utc.Type(), path)
+	f.line("if (%sp7 == &%s && !%s.n && (uint64_t)p0 < 10000 && p1 >= 1 && p1 <= 12 && p2 >= 1 && p2 <= 31 &&", f.unprofiled(), name, zones)
+	f.line("(uint64_t)p3 < 24 && (uint64_t)p4 < 60 && (uint64_t)p5 < 60 && (uint64_t)p6 < 1000000000) {")
+	// Subtract the Unix epoch in days first. Absolute seconds can exceed
+	// INT64_MAX even when Unix seconds fit comfortably in an int64.
+	f.line("int64_t days = (int64_t)%s(p0, p1, p2) + (%dll);", f.g.function(days, nil), offset/86400)
+	f.line("int64_t sec = days * 86400 + p3 * 3600 + p4 * 60 + p5;")
+	f.line("%s instant = %s(sec, (int32_t)p6);", f.g.result(sig), f.g.function(unix, nil))
+	f.line("%s(&instant, p7);", f.g.function(setLoc, nil))
+	f.traceEnd()
+	f.line("return instant;")
+	f.line("}")
+}
 
 // The common fixed-width fields fit in the caller's formatting buffer.
 // Keep the original append sequence for growth, signs and wider values.
