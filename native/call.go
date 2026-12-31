@@ -20,6 +20,10 @@ var direct = map[string]string{
 type keeper func(types.Type, string) string
 
 func (f *fn) call(e *ast.CallExpr, discard bool) string {
+	return f.callResult(e, discard, "t")
+}
+
+func (f *fn) callResult(e *ast.CallExpr, discard bool, stem string) string {
 	fun := ast.Unparen(e.Fun)
 	if tv := f.info.Types[fun]; tv.IsType() {
 		// Conversions to a type parameter are not constant expressions, but
@@ -56,7 +60,7 @@ func (f *fn) call(e *ast.CallExpr, discard bool) string {
 	if results := f.sigOf(fun).Results(); results.Len() == 0 || discard {
 		return value
 	}
-	result := f.next("t")
+	result := f.next(stem)
 	t := f.t(e)
 	if f.byteResult(t) {
 		c := f.g.c(t)

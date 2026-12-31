@@ -61,7 +61,18 @@ func (f *fn) takeResult(object types.Object, t types.Type, value string) bool {
 	}
 	last := len(f.temps) - 1
 	temp := f.temps[last]
-	if !temp.bytes || value != temp.name+".v" || !types.Identical(t, temp.typ) {
+	if !types.Identical(t, temp.typ) {
+		return false
+	}
+	if !temp.bytes {
+		if value != temp.name || !strings.HasPrefix(value, "v_") {
+			return false
+		}
+		f.temps = f.temps[:last]
+		f.names[object] = value
+		return true
+	}
+	if value != temp.name+".v" {
 		return false
 	}
 	if f.byteLocals == nil {

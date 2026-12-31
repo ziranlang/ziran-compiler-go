@@ -178,14 +178,29 @@ func (f *fn) conditional(s *ast.IfStmt) {
 	f.line("}")
 }
 
-// Record facts about locals whose values cannot change through aliases.
-func (f *fn) initializer(lhs, rhs ast.Expr) string {
+// A single declaration may consume the call result directly. Multiple
+// declarations still snapshot every operand before assigning any of them.
+func (f *fn) initializer(lhs, rhs ast.Expr, single bool) string {
 	id, named := lhs.(*ast.Ident)
-	if !named || f.mutable == nil {
+	if !named || id.Name == "_" {
 		return f.expr(rhs)
 	}
 	v, ok := f.info.Defs[id].(*types.Var)
-	if !ok || f.mutable[v] {
+	if !ok {
+		return f.expr(rhs)
+	}
+	// Keep a mutable local distinct from t_ operands, which are assumed
+	// immutable when snapshotting simultaneous assignments.
+	if single && f.temps != nil && !f.again && !f.boxed[v] {
+		if call, ok := ast.Unparen(rhs).(*ast.CallExpr); ok && f.info.Types[call].Value == nil {
+			t := f.t(call)
+			if !pointerless(t) && types.Identical(subst(v.Type(), f.with), t) {
+				return f.callResult(call, false, "v_"+mangle(v.Name()))
+			}
+		}
+	}
+	// Record facts about locals whose values cannot change through aliases.
+	if f.mutable == nil || f.mutable[v] {
 		return f.expr(rhs)
 	}
 	if slice, ok := ast.Unparen(rhs).(*ast.SliceExpr); ok {
@@ -228,7 +243,7 @@ func (f *fn) declare(v *ast.ValueSpec) {
 	var values []string
 	for i, name := range v.Names {
 		if i < len(v.Values) {
-			value := f.initializer(name, v.Values[i])
+			value := f.initializer(name, v.Values[i], len(v.Names) == 1)
 			if object := f.info.Defs[name]; object != nil {
 				value = f.convert(value, f.t(v.Values[i]), subst(object.Type(), f.with))
 				if len(v.Names) > 1 {
@@ -416,7 +431,7 @@ func (f *fn) assign(s *ast.AssignStmt) {
 					return
 				}
 			}
-			value := f.initializer(s.Lhs[0], s.Rhs[0])
+			value := f.initializer(s.Lhs[0], s.Rhs[0], true)
 			f.store(s.Lhs[0], value, f.t(s.Rhs[0]), define)
 			if recv, ok := ast.Unparen(s.Rhs[0]).(*ast.UnaryExpr); ok && recv.Op == token.ARROW {
 				f.dropChannelCopy(value, f.t(s.Rhs[0]))
@@ -441,7 +456,7 @@ func (f *fn) assign(s *ast.AssignStmt) {
 			} else if b, ok := to.(*types.Basic); ok && b.Kind() == types.UntypedNil {
 				continue
 			}
-			values[i] = f.snapshot(to, f.convert(f.initializer(s.Lhs[i], e), f.t(e), to))
+			values[i] = f.snapshot(to, f.convert(f.initializer(s.Lhs[i], e, false), f.t(e), to))
 		}
 		for i, e := range s.Lhs {
 			if values[i] == "" {

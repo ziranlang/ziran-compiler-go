@@ -103,3 +103,19 @@ func TestResultOwnership(t *testing.T) {
 		t.Fatal("expected only the result slot to move to the local")
 	}
 }
+
+func TestHeaderOwnership(t *testing.T) {
+	for _, typ := range []types.Type{types.Typ[types.String], types.NewSlice(types.Typ[types.Byte]), types.NewPointer(types.Typ[types.Int])} {
+		v := types.NewVar(token.NoPos, nil, "x", typ)
+		f := &fn{names: map[types.Object]string{}, temps: []heldTemp{}}
+		f.temporary("t_1", typ)
+		if f.takeResult(v, typ, "t_1") {
+			t.Fatal("ordinary temporary became mutable")
+		}
+		f.temporary("v_x_2", typ)
+		f.local(v, "v_x_2")
+		if len(f.out) != 0 || len(f.temps) != 1 || f.localSlot(v) != "v_x_2" || fixed(f.localSlot(v)) {
+			t.Fatalf("expected a mutable local owning the %v result", typ)
+		}
+	}
+}
