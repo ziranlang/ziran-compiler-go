@@ -321,6 +321,43 @@ func (f *fn) parseTimestamp(obj *types.Func) {
 	f.line("}")
 	f.line("}")
 	f.line("}")
+	if obj.Name() == "parse" {
+		f.datePrefixError(obj)
+	}
+}
+
+// A failed date prefix can be reported without scanning the rest of the
+// layout. Keep newParseError's cloning and the first failing token. The
+// general parser validates the day against the month only after the clock.
+func (f *fn) datePrefixError(obj *types.Func) {
+	makeError, ok := obj.Pkg().Scope().Lookup("newParseError").(*types.Func)
+	if !ok || makeError.Signature().Params().Len() != 5 || makeError.Signature().Results().Len() != 1 {
+		return
+	}
+	t := makeError.Signature().Results().At(0).Type()
+	if pointee(t) == nil {
+		return
+	}
+	sig := obj.Signature()
+	fail := func(elem, rest string) {
+		f.line("%s failure = %s(p0, p1, %s, %s, (GoString){});", f.g.c(t), f.g.function(makeError, nil), elem, rest)
+		f.traceEnd()
+		f.line("return (%s){%s, %s};", f.g.result(sig), f.g.zero(sig.Results().At(0).Type()), f.convert("failure", t, sig.Results().At(1).Type()))
+	}
+	f.line(`if (%sp0.n >= 4 && !memcmp(p0.p, "2006", 4)) {`, f.unprofiled())
+	f.line("const uint8_t *s = p1.p;")
+	f.line("if (p1.n < 4 || (uint32_t)(s[0]-'0') >= 10 || (uint32_t)(s[1]-'0') >= 10 || (uint32_t)(s[2]-'0') >= 10 || (uint32_t)(s[3]-'0') >= 10) {")
+	fail("(GoString){p0.p, 4}", "p1")
+	f.line("}")
+	f.line(`if (p0.n >= 13 && p1.n >= 10 && (p1.n == 10 || s[10] != 'T') && !memcmp(p0.p + 4, "-01-02T15", 9) &&`)
+	f.line("s[4] == '-' && s[7] == '-' && (uint32_t)(s[5]-'0') < 2 && (uint32_t)(s[6]-'0') < 10 &&")
+	f.line("(uint32_t)(s[8]-'0') < 10 && (uint32_t)(s[9]-'0') < 10) {")
+	f.line("int month = 10 * (s[5]-'0') + (s[6]-'0');")
+	f.line("if (month >= 1 && month <= 12) {")
+	fail("(GoString){p0.p + 10, 1}", "(GoString){s + 10, p1.n - 10}")
+	f.line("}")
+	f.line("}")
+	f.line("}")
 }
 
 // ZX has an image-local filesystem, so /etc/localtime cannot identify the

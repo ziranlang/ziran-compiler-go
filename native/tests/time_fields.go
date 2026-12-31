@@ -6,6 +6,16 @@ import (
 )
 
 func main() {
+	for _, layout := range []string{time.RFC3339Nano, time.DateTime, "2006-01-02T15", "2006-01-02TT15", "2006"} {
+		for _, input := range []string{"", "abc", "-001", "20x0", "2000-01-31", "2000-00-00 ", "2000-13-15 ", "2000-01-99 ", "2000-04-31 12:13:14", "2000-02-29T15", "2000-01-4xT", "2000-01-01\xff"} {
+			v, err := time.Parse(layout, input)
+			if pe, ok := err.(*time.ParseError); ok {
+				fmt.Println(pe.Layout, pe.Value, pe.LayoutElem, pe.ValueElem, pe.Message, pe.Error())
+			} else {
+				fmt.Println(v, err)
+			}
+		}
+	}
 	stamp := time.Unix(1, 999999999).In(time.FixedZone("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", 3600))
 	var outputs []string
 	for _, layout := range []string{"", "MST MST MST", "15:04 MST", "2006-01-02", "January January January January January January January", time.RFC3339Nano} {
