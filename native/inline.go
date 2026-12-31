@@ -451,7 +451,7 @@ func (f *fn) receiverStore(info *types.Info, sig *types.Signature, stmt ast.Stmt
 		target = sel.Sel
 	}
 	fn, ok := info.Uses[target].(*types.Func)
-	if !ok || fn.Signature().TypeParams().Len() != 0 {
+	if !ok {
 		return 0
 	}
 	buf, ok := c.Args[0].(*ast.Ident)
@@ -469,5 +469,5 @@ func (f *fn) receiverStore(info *types.Info, sig *types.Signature, stmt ast.Stmt
 			return 0
 		}
 	}
-	return f.wordWidth(fn, fn.Signature(), 3)
+	return f.wordWidth(fn, info.TypeOf(c.Fun).(*types.Signature), 3)
 }

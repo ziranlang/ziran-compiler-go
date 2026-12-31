@@ -27,7 +27,9 @@ type writer struct {
 	used uint
 }
 
-func store(b []byte, pos int, word uint64) { binary.LittleEndian.PutUint64(b[pos:], word) }
+func store[I int | uint64](b []byte, pos I, word uint64) {
+	binary.LittleEndian.PutUint64(b[pos:], word)
+}
 func (w writer) flush(b []byte) writer {
 	store(b, w.pos, w.word)
 	w.pos += int(w.used >> 3)
