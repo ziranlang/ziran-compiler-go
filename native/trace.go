@@ -83,7 +83,7 @@ func (f *fn) traceStart(symbol, name string, pos token.Pos) {
 // can expose a changed PC. Preserve all executable sites for fault handlers.
 func (f *fn) plainScalar(e ast.Expr) bool {
 	budget := 32
-	return !f.g.faults && f.scalarExpr(e, &budget)
+	return !f.g.faults && ((!f.again && f.loopSafe[e]) || f.scalarExpr(e, &budget))
 }
 
 func (f *fn) traceStatement(s ast.Stmt) bool {

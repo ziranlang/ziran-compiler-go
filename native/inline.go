@@ -274,6 +274,8 @@ func (f *fn) scalarExpr(e ast.Expr, budget *int) bool {
 	switch x := ast.Unparen(e).(type) {
 	case *ast.Ident:
 		return f.names[f.info.Uses[x]] != ""
+	case *ast.IndexExpr:
+		return !f.again && f.loopSafe[x]
 	case *ast.SelectorExpr:
 		// A direct field of a value parameter needs no pointer check.
 		id, ok := ast.Unparen(x.X).(*ast.Ident)

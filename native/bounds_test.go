@@ -3,6 +3,7 @@ package main
 import (
 	"go/ast"
 	"go/constant"
+	"go/parser"
 	"go/token"
 	"go/types"
 	"testing"
@@ -35,5 +36,43 @@ func TestArrayIndexRange(t *testing.T) {
 		if f.fitsRange(masked, 16) != (m >= 0 && m < 16) {
 			t.Errorf("wrong array bound for mask %d", m)
 		}
+	}
+}
+
+func TestLoopIndexProof(t *testing.T) {
+	files := token.NewFileSet()
+	file, err := parser.ParseFile(files, "scan.go", `package p
+func scan(s string, b []byte) {
+	var i int64
+	for i < int64(len(s)) { if s[i] == 0 { i++; continue }; _ = s[i]; i++ }
+	for j := 0; j < len(b); j++ { b[j] = b[j]; _ = s[j] }
+	for k := 0; k < len(s); k++ { k++; _ = s[k] }
+	for m := 0; m < len(s); m++ { _, p := 0, &m; *p = 4; _ = s[m] }
+	for n := -1; n < len(s); n++ { _ = s[n] }
+	for q := 0; q < len(s); q++ { if q == 0 { q++; continue }; _ = s[q] }
+}`, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}}
+	if _, err := new(types.Config).Check("p", files, []*ast.File{file}, info); err != nil {
+		t.Fatal(err)
+	}
+	body := file.Decls[0].(*ast.FuncDecl).Body
+	f := &fn{info: info, mutable: map[*types.Var]bool{}}
+	f.loopBounds(body, body)
+	var count int
+	ast.Inspect(body, func(node ast.Node) bool {
+		if x, ok := node.(*ast.IndexExpr); ok {
+			want := count < 4
+			if f.safeIndex(x) != want {
+				t.Errorf("unexpected proof for %s at %v", types.ExprString(x), files.Position(x.Pos()))
+			}
+			count++
+		}
+		return true
+	})
+	if count != 9 {
+		t.Fatalf("checked %d sites", count)
 	}
 }

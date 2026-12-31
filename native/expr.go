@@ -668,8 +668,11 @@ func (f *fn) index(e *ast.IndexExpr) string {
 	if !simple(i) && f.info.Types[e.Index].Value == nil {
 		i = f.tmp(types.Default(f.t(e.Index)), i)
 	}
-	// A proven slice access cannot panic, so it needs no panic site either.
-	if length := f.localLength(e.X); length > 0 && f.fitsRange(e.Index, length) {
+	// Only fault handlers need a site for an access proven in bounds.
+	if f.safeIndex(e) {
+		if f.g.faults {
+			f.traceAt(e.Lbrack)
+		}
 		return elementAt(base+".p", i, f.t(e))
 	}
 	f.traceAt(e.Lbrack)
@@ -767,8 +770,16 @@ func (f *fn) fitsRange(index ast.Expr, length int64) bool {
 	return false
 }
 
+func (f *fn) safeIndex(e *ast.IndexExpr) bool {
+	if !f.again && f.loopSafe[e] {
+		return true
+	}
+	length := f.localLength(e.X)
+	return length > 0 && f.fitsRange(e.Index, length)
+}
+
 func (f *fn) bound(e *ast.IndexExpr, i, n string) {
-	if length := f.localLength(e.X); length > 0 && f.fitsRange(e.Index, length) {
+	if f.safeIndex(e) {
 		return
 	}
 	t := f.t(e.X)

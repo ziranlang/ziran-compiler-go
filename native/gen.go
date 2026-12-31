@@ -65,6 +65,7 @@ type gen struct {
 
 // A fn emits one C function.
 type fn struct {
+	loopSafe            map[ast.Expr]bool // Proven loop guards and element accesses.
 	temps               []heldTemp
 	byteLocals          map[types.Object]string // Locals owning a padded result slot.
 	quoteEscape         *types.Var              // ASCII escape table for jsonwire.AppendQuote.
@@ -909,6 +910,8 @@ func (f *fn) body(kind *ast.FuncType, body *ast.BlockStmt) {
 	}
 	ast.Inspect(body, func(n ast.Node) bool {
 		switch n := n.(type) {
+		case *ast.BlockStmt:
+			f.loopBounds(n, body)
 		case *ast.FuncLit:
 			return false
 		case *ast.BranchStmt:
