@@ -6,6 +6,31 @@ import (
 )
 
 func main() {
+	for _, loc := range []*time.Location{time.UTC, time.FixedZone("YY", 20700)} {
+		for _, layout := range []string{time.DateTime, "2006-01-02T15:04:05"} {
+			for _, value := range []string{"0000-02-29 00:00:00", "2000-02-29T23:59:59", "1900-02-29 12:00:00", "2020-04-31 01:01:01", "2001-00-00 24:60:60", "2022-01-01  11:12:13", "2022-01-01 11:12:13.1"} {
+				v, err := time.ParseInLocation(layout, value, loc)
+				fmt.Println(v.Unix(), v.Nanosecond(), v.Location(), err)
+			}
+			for i := range layout {
+				for _, ch := range []byte{0, '/', ':', '9', 255} {
+					b := []byte(layout)
+					b[i] = ch
+					v, err := time.ParseInLocation(layout, string(b), loc)
+					fmt.Println(v.Unix(), err)
+				}
+			}
+		}
+		for _, layout := range []string{time.DateTime + ",000000000", "2006-01-02T15:04:05.000000000Z07:00"} {
+			for _, ns := range []int64{0, 1, 999999999} {
+				for room := 18; room <= 36; room++ {
+					var buf [40]byte
+					b := time.Unix(0, ns).In(loc).AppendFormat(buf[:1:1+room], layout)
+					fmt.Println(string(b), &b[0] == &buf[0], buf)
+				}
+			}
+		}
+	}
 	for _, ns := range []int{0, 1, 10, 9999, 10000, 99999999, 100000000, 900000010, 999999999} {
 		t := time.Unix(0, int64(ns)).UTC()
 		for _, layout := range []string{".000000000", ".999999999", ",000", ",999999"} {

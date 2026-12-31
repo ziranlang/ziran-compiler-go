@@ -92,8 +92,10 @@ func (f *fn) readTimeDigits(sig *types.Signature) {
 	f.line("}")
 }
 
+var timestampPairs = [...]int{0, 2, 5, 8, 11, 14, 17}
+
 // Emit the fixed date and clock together when they fit without growth. Go's
-// formatter still handles the suffix, including fractional seconds and zones.
+// formatter handles other suffixes and numeric zone offsets.
 func (f *fn) appendTimePrefix(obj *types.Func) {
 	sig := obj.Signature()
 	p, r := sig.Params(), sig.Results()
@@ -117,15 +119,68 @@ func (f *fn) appendTimePrefix(obj *types.Func) {
 	f.line("uint8_t *out = p0.p + p0.n;")
 	f.line("out[4] = out[7] = '-'; out[10] = p1.p[10]; out[13] = out[16] = ':';")
 	for i, field := range []string{"d.r0 / 100", "d.r0 % 100", "d.r1", "d.r2", "t.r0", "t.r1", "t.r2"} {
-		at := [...]int{0, 2, 5, 8, 11, 14, 17}[i]
+		at := timestampPairs[i]
 		f.line("out[%d] = '0' + (%s) / 10; out[%d] = '0' + (%s) %% 10;", at, field, at+1, field)
 	}
 	f.line("p0.n += 19;")
-	f.line("if (p1.n == 19) {")
+	f.line("p1.p += 19; p1.n -= 19;")
+	nano, _, _ := types.LookupFieldOrMethod(sig.Recv().Type(), false, obj.Pkg(), "Nanosecond")
+	zone, _, _ := types.LookupFieldOrMethod(sig.Recv().Type(), false, obj.Pkg(), "Zone")
+	n, nok := nano.(*types.Func)
+	z, zok := zone.(*types.Func)
+	appendInt, aok := scope.Lookup("appendInt").(*types.Func)
+	if nok && zok && aok {
+		f.line(`if (p0.c - p0.n >= 10 && (p1.n == 10 || (p1.n == 16 && !memcmp(p1.p + 10, "Z07:00", 6))) && (p1.p[0] == '.' || p1.p[0] == ',') && !memcmp(p1.p + 1, "000000000", 9)) {`)
+		f.line("p0.p[p0.n++] = p1.p[0];")
+		f.line("p0 = %s(p0, %s(p_recv), 9);", f.g.function(appendInt, nil), f.g.function(n, nil))
+		f.line("p1.p += 10; p1.n -= 10;")
+		f.line("if (p1.n && p0.n < p0.c && %s(p_recv).r1 == 0) {", f.g.function(z, nil))
+		f.line("p0.p[p0.n++] = 'Z'; p1.n = 0;")
+		f.line("}")
+		f.line("}")
+	}
+	f.line("if (!p1.n) {")
 	f.traceEnd()
 	f.line("return p0;")
 	f.line("}")
-	f.line("p1.p += 19; p1.n -= 19;")
+	f.line("}")
+	f.line("}")
+}
+
+// Decode exact DateTime fields together. Leave flexible whitespace, fractions,
+// invalid fields and their ParseError details to the standard parser.
+func (f *fn) parseTimestamp(obj *types.Func) {
+	sig := obj.Signature()
+	p, r := sig.Params(), sig.Results()
+	scope := obj.Pkg().Scope()
+	date, dok := scope.Lookup("Date").(*types.Func)
+	days, ok := scope.Lookup("daysIn").(*types.Func)
+	if !dok || !ok || sig.Recv() != nil || p.Len() != 4 || r.Len() != 2 ||
+		p.At(0).Type() != types.Typ[types.String] || p.At(1).Type() != types.Typ[types.String] ||
+		!types.Identical(p.At(2).Type(), types.NewPointer(scope.Lookup("Location").Type())) ||
+		!types.Identical(p.At(3).Type(), p.At(2).Type()) || !types.Identical(r.At(0).Type(), scope.Lookup("Time").Type()) ||
+		!types.Identical(r.At(1).Type(), types.Universe.Lookup("error").Type()) ||
+		days.Signature().Params().Len() != 2 || days.Signature().Params().At(0).Type() != scope.Lookup("Month").Type() ||
+		days.Signature().Params().At(1).Type() != types.Typ[types.Int] {
+		return
+	}
+	f.line(`if (%sp0.n == 19 && p1.n == 19 && p2 && (p0.p[10] == 'T' || p0.p[10] == ' ') && !memcmp(p0.p, "2006-01-02", 10) && !memcmp(p0.p + 11, "15:04:05", 8)) {`, f.unprofiled())
+	f.line("const uint8_t *s = p1.p;")
+	f.line("if (s[4] == '-' && s[7] == '-' && s[10] == p0.p[10] && s[13] == ':' && s[16] == ':'")
+	for _, i := range timestampPairs {
+		f.line("&& (uint32_t)(s[%d] - '0') < 10 && (uint32_t)(s[%d] - '0') < 10", i, i+1)
+	}
+	f.line(") {")
+	for i, field := range []string{"century", "yy", "month", "day", "hour", "minute", "second"} {
+		at := timestampPairs[i]
+		f.line("int %s = 10 * (s[%d] - '0') + (s[%d] - '0');", field, at, at+1)
+	}
+	f.line("int year = century * 100 + yy;")
+	f.line("if (month >= 1 && month <= 12 && day >= 1 && hour < 24 && minute < 60 && second < 60 && day <= %s(month, year)) {", f.g.function(days, nil))
+	f.line("%s parsed = %s(year, month, day, hour, minute, second, 0, p2);", f.g.result(date.Signature()), f.g.function(date, nil))
+	f.traceEnd()
+	f.line("return (%s){parsed, (GoAny){}};", f.g.result(sig))
+	f.line("}")
 	f.line("}")
 	f.line("}")
 }
