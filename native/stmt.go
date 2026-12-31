@@ -569,8 +569,66 @@ var assignOps = map[token.Token]token.Token{
 	token.SHR_ASSIGN: token.SHR, token.AND_NOT_ASSIGN: token.AND_NOT,
 }
 
+// Build a small returned record directly when its fields can be read in
+// any order. Calls, conversions and other observable expressions still use
+// the ordinary sequential stores. An omitted suffix is zeroed by C.
+func (f *fn) recordResult(e ast.Expr, result types.Type) string {
+	lit, ok := ast.Unparen(e).(*ast.CompositeLit)
+	if !ok || len(lit.Elts) == 0 || !types.Identical(f.t(lit), result) {
+		return ""
+	}
+	record, ok := under(result).(*types.Struct)
+	if !ok || len(lit.Elts) > record.NumFields() || record.NumFields() > 4 || sizes.Sizeof(record) > copyLimit {
+		return ""
+	}
+	var fields [4]ast.Expr
+	for i, item := range lit.Elts {
+		field := record.Field(i)
+		if pair, ok := item.(*ast.KeyValueExpr); ok {
+			if pair.Key.(*ast.Ident).Name != field.Name() {
+				return ""
+			}
+			item = pair.Value
+		}
+		x := ast.Unparen(item)
+		if field.Name() == "_" || !types.Identical(f.t(x), field.Type()) {
+			return ""
+		}
+		if f.info.Types[x].Value == nil {
+			switch x := x.(type) {
+			case *ast.Ident:
+				if _, ok := f.info.Uses[x].(*types.Var); !ok {
+					return ""
+				}
+			case *ast.SliceExpr:
+				if f.again || !f.loopSafe[x] {
+					return ""
+				}
+			default:
+				return ""
+			}
+		}
+		fields[i] = x
+	}
+	var values [4]string
+	for i, x := range fields[:len(lit.Elts)] {
+		if slice, ok := x.(*ast.SliceExpr); ok {
+			values[i] = f.slice(slice)
+		} else {
+			values[i] = f.expr(x)
+		}
+	}
+	return "(" + f.g.c(result) + "){" + strings.Join(values[:len(lit.Elts)], ", ") + "}"
+}
+
 func (f *fn) returns(s *ast.ReturnStmt) {
 	results := subst(f.sig.Results(), f.with).(*types.Tuple)
+	if len(s.Results) == 1 && results.Len() == 1 {
+		if value := f.recordResult(s.Results[0], results.At(0).Type()); value != "" {
+			f.finish([]string{value}, false)
+			return
+		}
+	}
 	var values []string
 	switch {
 	case len(s.Results) == 0 && f.named:

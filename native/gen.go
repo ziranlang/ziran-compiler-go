@@ -1083,7 +1083,7 @@ func (f *fn) returnResults(values []string, results *types.Tuple) {
 		// Evaluate every return operand while its Go frame is still visible.
 		values = append([]string(nil), values...)
 		for i, v := range values {
-			values[i] = f.tmp(results.At(i).Type(), v)
+			values[i] = f.snapshot(results.At(i).Type(), v)
 		}
 		f.traceEnd()
 	}

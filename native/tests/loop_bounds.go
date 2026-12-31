@@ -92,7 +92,29 @@ func check(fn func(string)) {
 	fn("abc")
 }
 
+type split struct {
+	Left, Right string
+	Found       bool
+}
+
+func divide(s string, c byte) split {
+	for i := 0; i < len(s); i++ {
+		if s[i] == c {
+			return split{Left: s[:i], Right: s[i+1:], Found: true}
+		}
+	}
+	return split{Left: s}
+}
+
+func reorder(s string) split {
+	read := func() string { s += "x"; return s }
+	return split{Right: read(), Left: read()}
+}
+
 func main() {
+	for _, s := range []string{"", ":", "prefix:", ":suffix", "a:b:c", "none"} {
+		fmt.Println(divide(s, ':'), reorder(s))
+	}
 	parts("abc", make([]byte, 3, 5))
 	parts("", nil)
 	fmt.Println(sum("", nil), sum("abc", make([]byte, 12)))
