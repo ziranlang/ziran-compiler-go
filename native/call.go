@@ -57,9 +57,18 @@ func (f *fn) call(e *ast.CallExpr, discard bool) string {
 		return value
 	}
 	result := f.next("t")
-	f.line("%s %s = %s;", f.g.c(f.t(e)), result, value)
+	t := f.t(e)
+	if f.byteResult(t) {
+		c := f.g.c(t)
+		f.line("union { %s v; struct Clear_%s { uint8_t bytes[sizeof(%s)]; } volatile clear; } %s;", c, result, c, result)
+		f.line("%s.v = %s;", result, value)
+		f.releaseTemps(start)
+		f.temps = append(f.temps, heldTemp{name: result, typ: t, bytes: true})
+		return result + ".v"
+	}
+	f.line("%s %s = %s;", f.g.c(t), result, value)
 	f.releaseTemps(start)
-	f.temporary(result, f.t(e))
+	f.temporary(result, t)
 	return result
 }
 

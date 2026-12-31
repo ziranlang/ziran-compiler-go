@@ -11,8 +11,9 @@ import (
 )
 
 type heldTemp struct {
-	name string
-	typ  types.Type
+	name  string
+	typ   types.Type
+	bytes bool
 }
 
 // A conservative collector can see a spilled intermediate long after its last
@@ -20,13 +21,37 @@ type heldTemp struct {
 // expression is evaluated. A nested call or branch owns its own suffix.
 func (f *fn) temporary(name string, t types.Type) {
 	if f.temps != nil && !pointerless(t) {
-		f.temps = append(f.temps, heldTemp{name, t})
+		f.temps = append(f.temps, heldTemp{name: name, typ: t})
 	}
+}
+
+// A typed assignment can leave padding visible to the conservative
+// collector. For small multiple results, overlay the private slot with
+// a byte array so a single volatile assignment also clears the padding.
+func (f *fn) byteResult(t types.Type) bool {
+	r, ok := t.(*types.Tuple)
+	if !ok || f.temps == nil || pointerless(r) || wordRecord(r) {
+		return false
+	}
+	// Bound the size of the zero literal, rounding each field up to a word.
+	left := int64(copyLimit)
+	for i := range r.Len() {
+		n := sizes.Sizeof(r.At(i).Type())
+		if n < 0 || n > left {
+			return false
+		}
+		left -= (n + 7) &^ 7
+	}
+	return true
 }
 
 func (f *fn) releaseTemps(start int) {
 	for _, temp := range f.temps[start:] {
-		f.releaseSlot(temp.name, temp.typ)
+		if temp.bytes {
+			f.line("%s.clear = (struct Clear_%s){};", temp.name, temp.name)
+		} else {
+			f.releaseSlot(temp.name, temp.typ)
+		}
 	}
 	f.temps = f.temps[:start]
 }

@@ -46,3 +46,25 @@ func TestWordRecord(t *testing.T) {
 		}
 	}
 }
+
+func TestByteResult(t *testing.T) {
+	f := &fn{temps: []heldTemp{}}
+	word := types.Typ[types.Uint64]
+	flag := types.Typ[types.Bool]
+	ptr := types.NewPointer(word)
+	pair := func(a, b types.Type) *types.Tuple {
+		return types.NewTuple(types.NewVar(token.NoPos, nil, "", a), types.NewVar(token.NoPos, nil, "", b))
+	}
+	if !f.byteResult(pair(ptr, flag)) || !f.byteResult(pair(flag, ptr)) {
+		t.Fatal("padded pointer result needs a complete byte clear")
+	}
+	for _, typ := range []types.Type{ptr, pair(ptr, word), pair(flag, word), pair(ptr, types.NewArray(word, copyLimit))} {
+		if f.byteResult(typ) {
+			t.Errorf("unexpected byte overlay for %v", typ)
+		}
+	}
+	f.temps = nil
+	if f.byteResult(pair(ptr, flag)) {
+		t.Fatal("no clear needed outside a tracked expression")
+	}
+}

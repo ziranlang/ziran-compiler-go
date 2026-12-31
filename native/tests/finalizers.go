@@ -167,7 +167,31 @@ func tinyObjects() {
 	}
 }
 
+// Result padding is private to the caller. Clearing the temporary must
+// leave both a nested argument and the assigned pointer live across GC.
+func padded() (wrapper, bool) {
+	p := &resource{}
+	p.values[0] = 37
+	runtime.SetFinalizer(p, func(x *resource) { x.values[0] = 0 })
+	return wrapper{p}, true
+}
+
+func forward(ok bool, p *resource) (bool, *resource, byte) {
+	runtime.GC()
+	return ok, p, 5
+}
+
+func checkPadded(w wrapper, valid bool) {
+	ok, p, tag := forward(valid, w.child)
+	runtime.GC()
+	if !ok || p.values[0]+int(tag) != 42 {
+		panic("lost padded result")
+	}
+	runtime.SetFinalizer(p, nil)
+}
+
 func main() {
+	checkPadded(padded())
 	boxedArgument(true)
 	boxedArgument(false)
 	tinyObjects()
