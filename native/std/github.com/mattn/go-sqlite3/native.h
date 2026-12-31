@@ -11,14 +11,22 @@ static GoString go_sqlite_string(const char *s) {
   return go_sqlite_copy(s, s ? strlen(s) : 0);
 }
 
-static int64_t gort_github_com_mattn_go_sqlite3_openDB(GoString name, uint64_t *out) {
+static int64_t gort_github_com_mattn_go_sqlite3_openDB(GoString name, bool readOnly,
+                                                       bool create, int64_t timeout,
+                                                       uint64_t *out) {
   sqlite3 *db = NULL;
+  int flags = readOnly ? SQLITE_OPEN_READONLY : SQLITE_OPEN_READWRITE;
+  if (create) {
+    flags |= SQLITE_OPEN_CREATE;
+  }
   int rc = sqlite3_open_v2(go_c_path(name), &db,
-                           SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE |
-                               SQLITE_OPEN_FULLMUTEX | SQLITE_OPEN_URI,
-                           NULL);
+                           flags | SQLITE_OPEN_FULLMUTEX | SQLITE_OPEN_NOFOLLOW, NULL);
   *out = (uintptr_t)db;
-  return rc ? rc : sqlite3_busy_timeout(db, 5000);
+  return rc ? rc : sqlite3_busy_timeout(db, timeout);
+}
+
+static int64_t gort_github_com_mattn_go_sqlite3_systemErrno(uint64_t h) {
+  return sqlite3_system_errno((sqlite3 *)(uintptr_t)h);
 }
 
 static int64_t gort_github_com_mattn_go_sqlite3_prepare(uint64_t h, GoString query,

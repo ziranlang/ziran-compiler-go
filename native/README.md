@@ -160,7 +160,7 @@ separate call through an `any` destination. It checks every decoded field.
 with one public key and 64 verifications with rotating keys separately. These
 are steady-state times. Initial table setup is outside the best iteration.
 
-### In-memory SQLite
+### SQLite
 
 The `github.com/mattn/go-sqlite3` overlay implements the `database/sql` driver
 boundary using the shared SQLite C99 statement provider. SQLite 3.50.4 (public
@@ -169,9 +169,14 @@ is mattn/go-sqlite3 v1.14.42 (MIT). The adapter uses the SDK's `<sqlite3.h>` and
 copies column bytes into Go storage before stepping again. Only SDK overlays can
 supply `native.h` alongside their bodyless Go declarations.
 
-This covers `:memory:` connections and individual statements with positional
-parameters. File and URI configuration, extensions, multiple statements per
-call, declared date conversions and interrupting an in-progress step remain
+The driver accepts `:memory:` and checked absolute paths, including `file:`
+URIs with `mode=ro`, `rw` or `rwc`. Use a private directory and keep its
+entries stable while opening. File creation and locking follow the SQLite
+provider's `openAt` rules. Mesh uses `_busy_timeout`, `_foreign_keys`,
+`_recursive_triggers`, `_query_only` and `_stmt_cache_size`. Idle statements
+are reset, cleared and cached per connection up to the requested limit.
+Extensions, multiple statements per call, declared date conversions and
+interrupting an in-progress step remain
 outside this coverage. `database/sql` handles cancellation before execution.
 Use the SDK launcher so it loads the SQLite provider for the saved image.
 
@@ -189,3 +194,8 @@ go run . -root "$PWD" -o "$work/driver.c" tests/sqlite
 "$sdk/ziran" run "$work/driver.zx" > "$work/result"
 diff -u "$work/reference" "$work/result"
 ```
+
+Run `bash tests/sqlite/files/check.sh` from this directory to check file
+interoperability. The script exchanges databases between independent Go
+and ZX processes and compares their output, including failed opens, foreign
+key violations, lock contention and attempted writes on a read-only connection.

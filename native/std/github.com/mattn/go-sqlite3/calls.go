@@ -1,6 +1,7 @@
 package sqlite3
 
-func openDB(name string, out *uintptr) int
+func openDB(name string, readOnly, create bool, timeout int, out *uintptr) int
+func systemErrno(h uintptr) int
 func prepare(db uintptr, query string, out *uintptr, used *int) int
 func bindData(stmt uintptr, i int, value string, blob bool) int
 func columnData(stmt uintptr, i int, blob bool) string

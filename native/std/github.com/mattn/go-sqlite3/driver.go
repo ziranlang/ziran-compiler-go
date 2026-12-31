@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -17,11 +18,16 @@ type SQLiteDriver struct {
 	ConnectHook func(*SQLiteConn) error
 }
 
-type SQLiteConn struct{ db uintptr }
+type SQLiteConn struct {
+	db               uintptr
+	idle             map[string][]uintptr
+	cached, capacity int
+}
 
 type SQLiteStmt struct {
 	conn   *SQLiteConn
 	handle uintptr
+	query  string
 }
 
 type SQLiteRows struct{ stmt *SQLiteStmt }
@@ -34,15 +40,24 @@ type ErrNo int
 type ErrNoExtended int
 
 const ErrBusy ErrNo = 5
+const ErrReadonly ErrNo = 8
+const ErrIoErr ErrNo = 10
+const ErrCantOpen ErrNo = 14
 const ErrConstraint ErrNo = 19
 
 type Error struct {
 	Code         ErrNo
 	ExtendedCode ErrNoExtended
+	SystemErrno  syscall.Errno
 	text         string
 }
 
-func (e Error) Error() string { return e.text }
+func (e Error) Error() string {
+	if e.SystemErrno != 0 {
+		return e.text + ": " + e.SystemErrno.Error()
+	}
+	return e.text
+}
 
 func (c *SQLiteConn) failure(rc int) error {
 	if rc == 0 {
@@ -55,21 +70,37 @@ func (c *SQLiteConn) failure(rc int) error {
 	if code&255 != rc&255 {
 		code = rc
 	}
-	return Error{ErrNo(code & 255), ErrNoExtended(code), message(c.db)}
+	e := Error{Code: ErrNo(code & 255), ExtendedCode: ErrNoExtended(code), text: message(c.db)}
+	// SQLite only defines system errno for CANTOPEN and I/O errors other than IOERR_NOMEM.
+	if e.Code == ErrCantOpen || (e.Code == ErrIoErr && code != 10|(12<<8)) {
+		e.SystemErrno = syscall.Errno(systemErrno(c.db))
+	}
+	return e
 }
 
 func (d *SQLiteDriver) Open(name string) (driver.Conn, error) {
-	if name != ":memory:" {
-		return nil, errors.New("sqlite3: only :memory: connections are supported")
+	o, err := parseOptions(name)
+	if err != nil {
+		return nil, err
 	}
 	if len(d.Extensions) != 0 {
 		return nil, errors.New("sqlite3: extensions are unsupported")
 	}
 	c := &SQLiteConn{}
-	rc := openDB(name, &c.db)
+	rc := openDB(o.path, o.readOnly, o.create, o.timeout, &c.db)
 	if err := c.failure(rc); err != nil {
 		c.Close()
 		return nil, err
+	}
+	for _, pragma := range o.pragmas {
+		if err := c.command(pragma); err != nil {
+			c.Close()
+			return nil, err
+		}
+	}
+	if o.cacheSize > 0 {
+		c.capacity = o.cacheSize
+		c.idle = make(map[string][]uintptr)
 	}
 	if d.ConnectHook != nil {
 		if err := d.ConnectHook(c); err != nil {
@@ -84,6 +115,13 @@ func (c *SQLiteConn) Close() error {
 	if c.db == 0 {
 		return nil
 	}
+	for _, handles := range c.idle {
+		for _, h := range handles {
+			finalize(h)
+		}
+	}
+	c.idle = nil
+	c.cached = 0
 	if err := c.failure(closeDB(c.db)); err != nil {
 		return err
 	}
@@ -99,6 +137,18 @@ func (c *SQLiteConn) Prepare(query string) (driver.Stmt, error) {
 		return nil, errors.New("sqlite3: NUL in statement")
 	}
 	s := &SQLiteStmt{conn: c}
+	if handles := c.idle[query]; len(handles) > 0 {
+		last := len(handles) - 1
+		s.handle = handles[last]
+		s.query = query
+		if last == 0 {
+			delete(c.idle, query)
+		} else {
+			c.idle[query] = handles[:last]
+		}
+		c.cached--
+		return s, nil
+	}
 	var used int
 	if err := c.failure(prepare(c.db, query, &s.handle, &used)); err != nil {
 		return nil, err
@@ -110,6 +160,7 @@ func (c *SQLiteConn) Prepare(query string) (driver.Stmt, error) {
 		s.Close()
 		return nil, errors.New("sqlite3: multiple statements are unsupported")
 	}
+	s.query = query
 	return s, nil
 }
 
@@ -146,7 +197,14 @@ func (s *SQLiteStmt) Close() error {
 	}
 	h := s.handle
 	s.handle = 0
-	return s.conn.failure(finalize(h))
+	c := s.conn
+	// Never cache partially prepared SQL or retain bindings across borrowers.
+	if c.db != 0 && s.query != "" && c.cached < c.capacity && reset(h) == 0 && clearBindings(h) == 0 {
+		c.idle[s.query] = append(c.idle[s.query], h)
+		c.cached++
+		return nil
+	}
+	return c.failure(finalize(h))
 }
 
 func (s *SQLiteStmt) NumInput() int { return paramCount(s.handle) }
