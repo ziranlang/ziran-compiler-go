@@ -49,7 +49,15 @@ func main() {
 	for _, poly := range []uint32{crc32.IEEE, crc32.Castagnoli, crc32.Koopman} {
 		table := crc32.MakeTable(poly)
 		for _, size := range []int{0, 1, 7, 8, 9, 15, 16, 17, 23, 24, 25, 31, 32, 33, 1024} {
-			fmt.Println(size, crc32.Update(0x98675321, table, input[1:1+size]))
+			data := input[1 : 1+size]
+			sum := crc32.Update(0x98675321, table, data)
+			fmt.Println(size, sum)
+			for split := 0; split <= len(data); split++ {
+				partial := crc32.Update(0x98675321, table, data[:split])
+				if crc32.Update(partial, table, data[split:]) != sum {
+					panic("split checksum")
+				}
+			}
 		}
 	}
 }

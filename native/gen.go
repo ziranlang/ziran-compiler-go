@@ -643,6 +643,9 @@ func (g *gen) emit(made *instance) {
 		}
 	}
 	f.littleEndian(made.fn, decl)
+	if qualified(made.fn) == "hash/crc32.slicingUpdate" {
+		f.crcBlocks(sig, decl)
+	}
 	if !f.trimSpace(made.fn, decl) {
 		f.findBoxed(decl.Body)
 		if r := sig.Recv(); r != nil && len(decl.Recv.List[0].Names) > 0 {
@@ -657,6 +660,51 @@ func (g *gen) emit(made *instance) {
 	} else {
 		fmt.Fprintf(&g.code, "%s {\n%s}\n\n", head, f.text())
 	}
+}
+
+// Fuse the standard slicing-by-eight loop. The bytes and the masked word
+// indices prove every table access in bounds. Leave the short tail and nil
+// table handling to the original function.
+func (f *fn) crcBlocks(sig *types.Signature, decl *ast.FuncDecl) {
+	params := sig.Params()
+	if sig.Recv() != nil || params.Len() != 3 || !types.Identical(params.At(0).Type(), types.Typ[types.Uint32]) || !types.Identical(params.At(2).Type(), types.NewSlice(types.Typ[types.Byte])) {
+		return
+	}
+	ptr, ok := params.At(1).Type().(*types.Pointer)
+	if !ok {
+		return
+	}
+	rows, ok := ptr.Elem().Underlying().(*types.Array)
+	if !ok || rows.Len() != 8 || !types.Identical(rows.Elem().Underlying(), types.NewArray(types.Typ[types.Uint32], 256)) {
+		return
+	}
+	var loop *ast.ForStmt
+	ast.Inspect(decl.Body, func(n ast.Node) bool {
+		if loop == nil {
+			loop, _ = n.(*ast.ForStmt)
+		}
+		return loop == nil
+	})
+	if loop == nil {
+		return
+	}
+	f.line("#if defined(GO_ON_ZX) || (defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)")
+	f.line("if (p1 && p2.n >= 16) {")
+	f.line("p0 = ~p0;")
+	f.line("while (p2.n > 8) {")
+	f.traceAt(loop.Pos())
+	f.line("uint32_t word;")
+	f.line("memcpy(&word, p2.p, 4);")
+	f.line("word ^= p0;")
+	f.line("p0 = p1->v[0].v[p2.p[7]] ^ p1->v[1].v[p2.p[6]] ^")
+	f.line("     p1->v[2].v[p2.p[5]] ^ p1->v[3].v[p2.p[4]] ^")
+	f.line("     p1->v[4].v[word >> 24] ^ p1->v[5].v[(word >> 16) & 255] ^")
+	f.line("     p1->v[6].v[(word >> 8) & 255] ^ p1->v[7].v[word & 255];")
+	f.line("p2.p += 8; p2.n -= 8; p2.c -= 8;")
+	f.line("}")
+	f.line("p0 = ~p0;")
+	f.line("}")
+	f.line("#endif")
 }
 
 // The standard library checks the final byte before reading or writing
