@@ -55,6 +55,20 @@ func TestByteResult(t *testing.T) {
 	pair := func(a, b types.Type) *types.Tuple {
 		return types.NewTuple(types.NewVar(token.NoPos, nil, "", a), types.NewVar(token.NoPos, nil, "", b))
 	}
+	record := func(a, b types.Type) *types.Struct {
+		return types.NewStruct([]*types.Var{
+			types.NewField(token.NoPos, nil, "a", a, false),
+			types.NewField(token.NoPos, nil, "b", b, false),
+		}, nil)
+	}
+	if !f.byteResult(record(ptr, flag)) || !f.byteResult(record(flag, ptr)) {
+		t.Fatal("padded struct result needs a complete byte clear")
+	}
+	for _, typ := range []types.Type{record(ptr, word), record(flag, word), record(ptr, types.NewArray(word, copyLimit))} {
+		if f.byteResult(typ) {
+			t.Errorf("unexpected byte overlay for %v", typ)
+		}
+	}
 	if !f.byteResult(pair(ptr, flag)) || !f.byteResult(pair(flag, ptr)) {
 		t.Fatal("padded pointer result needs a complete byte clear")
 	}
@@ -64,7 +78,7 @@ func TestByteResult(t *testing.T) {
 		}
 	}
 	f.temps = nil
-	if f.byteResult(pair(ptr, flag)) {
+	if f.byteResult(pair(ptr, flag)) || f.byteResult(record(ptr, flag)) {
 		t.Fatal("no clear needed outside a tracked expression")
 	}
 }

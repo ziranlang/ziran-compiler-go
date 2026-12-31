@@ -190,8 +190,21 @@ func checkPadded(w wrapper, valid bool) {
 	runtime.SetFinalizer(p, nil)
 }
 
+type result struct {
+	item  wrapper
+	valid bool
+}
+
+func paddedStruct() result {
+	w, ok := padded()
+	return result{w, ok}
+}
+
 func main() {
 	checkPadded(padded())
+	r := paddedStruct()
+	runtime.GC()
+	checkPadded(r.item, r.valid)
 	boxedArgument(true)
 	boxedArgument(false)
 	tinyObjects()

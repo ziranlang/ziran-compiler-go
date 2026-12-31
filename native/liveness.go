@@ -26,11 +26,18 @@ func (f *fn) temporary(name string, t types.Type) {
 }
 
 // A typed assignment can leave padding visible to the conservative
-// collector. For small multiple results, overlay the private slot with
+// collector. For small struct and tuple results, overlay the private slot with
 // a byte array so a single volatile assignment also clears the padding.
 func (f *fn) byteResult(t types.Type) bool {
+	if f.temps == nil {
+		return false
+	}
+	if record, ok := under(t).(*types.Struct); ok {
+		n := sizes.Sizeof(record)
+		return n > 0 && n <= copyLimit && !pointerless(record) && !wordRecord(record)
+	}
 	r, ok := t.(*types.Tuple)
-	if !ok || f.temps == nil || pointerless(r) || wordRecord(r) {
+	if !ok || pointerless(r) || wordRecord(r) {
 		return false
 	}
 	// Bound the size of the zero literal, rounding each field up to a word.
