@@ -108,6 +108,21 @@ func main() {
 			fmt.Println(v.Unix(), err)
 		}
 	}
+	// Exercise a single instant across local midnight and a leap-year boundary.
+	for _, offset := range []int{-12 * 3600, -30, 0, 30, 5*3600 + 45*60, 14 * 3600} {
+		loc := time.FixedZone("fixed", offset)
+		for _, unix := range []int64{-1, 951868799, 951868800, 1709251199, 1709251200} {
+			instant := time.Unix(unix, 123456789).In(loc)
+			for _, layout := range []string{time.DateTime, "2006-01-02T15:04:05.000000000Z07:00", "2006-01-02 15:04:05,000000000Z07:00", "2006-01-02 15:04:05 MST -07:00:00"} {
+				for _, room := range []int{18, 19, 28, 29, 30, 35} {
+					var buf [36]byte
+					buf[0] = '>'
+					b := instant.AppendFormat(buf[:1:room+1], layout)
+					fmt.Println(string(b), buf)
+				}
+			}
+		}
+	}
 	for _, year := range []int{-12345, -1, 0, 1, 99, 100, 999, 1000, 2006, 9999, 10000} {
 		t := time.Date(year, 11, 9, 17, 8, 59, 123456789, time.FixedZone("XX", -19800))
 		for _, layout := range []string{

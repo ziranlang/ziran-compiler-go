@@ -185,17 +185,34 @@ func (f *fn) appendTimePrefix(obj *types.Func) {
 		p.Len() != 2 || r.Len() != 1 || !types.Identical(p.At(0).Type(), bytes) || p.At(1).Type() != types.Typ[types.String] || !types.Identical(r.At(0).Type(), bytes) {
 		return
 	}
-	date, _, _ := types.LookupFieldOrMethod(sig.Recv().Type(), false, obj.Pkg(), "Date")
-	clock, _, _ := types.LookupFieldOrMethod(sig.Recv().Type(), false, obj.Pkg(), "Clock")
-	d, dok := date.(*types.Func)
-	c, cok := clock.(*types.Func)
-	if !dok || !cok {
+	// Use the same single zone lookup as time.Time.appendFormat. Date,
+	// Clock and Zone would each resolve the location independently.
+	method := func(receiver types.Type, name string, results int) *types.Func {
+		m, _, _ := types.LookupFieldOrMethod(receiver, false, obj.Pkg(), name)
+		fn, ok := m.(*types.Func)
+		if !ok || fn.Signature().Params().Len() != 0 || fn.Signature().Results().Len() != results {
+			return nil
+		}
+		return fn
+	}
+	locabs := method(sig.Recv().Type(), "locabs", 3)
+	if locabs == nil || locabs.Signature().Results().At(1).Type() != types.Typ[types.Int] {
+		return
+	}
+	abs := locabs.Signature().Results().At(2).Type()
+	days, clock := method(abs, "days", 1), method(abs, "clock", 3)
+	if days == nil || clock == nil {
+		return
+	}
+	date := method(days.Signature().Results().At(0).Type(), "date", 3)
+	if date == nil {
 		return
 	}
 	f.line(`if (%sp0.c - p0.n >= 19 && p1.n >= 19 && (p1.p[10] == 'T' || p1.p[10] == ' ') && !memcmp(p1.p, "2006-01-02", 10) && !memcmp(p1.p + 11, "15:04:05", 8)) {`, f.unprofiled())
-	f.line("%s d = %s(p_recv);", f.g.result(d.Signature()), f.g.function(d, nil))
+	f.line("%s local = %s(p_recv);", f.g.result(locabs.Signature()), f.g.function(locabs, nil))
+	f.line("%s d = %s(%s(local.r2));", f.g.result(date.Signature()), f.g.function(date, nil), f.g.function(days, nil))
 	f.line("if ((uint64_t)d.r0 < 10000) {")
-	f.line("%s t = %s(p_recv);", f.g.result(c.Signature()), f.g.function(c, nil))
+	f.line("%s t = %s(local.r2);", f.g.result(clock.Signature()), f.g.function(clock, nil))
 	f.line("uint8_t *out = p0.p + p0.n;")
 	f.line("out[4] = out[7] = '-'; out[10] = p1.p[10]; out[13] = out[16] = ':';")
 	for i, field := range []string{"d.r0 / 100", "d.r0 % 100", "d.r1", "d.r2", "t.r0", "t.r1", "t.r2"} {
@@ -205,16 +222,14 @@ func (f *fn) appendTimePrefix(obj *types.Func) {
 	f.line("p0.n += 19;")
 	f.line("p1.p += 19; p1.n -= 19;")
 	nano, _, _ := types.LookupFieldOrMethod(sig.Recv().Type(), false, obj.Pkg(), "Nanosecond")
-	zone, _, _ := types.LookupFieldOrMethod(sig.Recv().Type(), false, obj.Pkg(), "Zone")
 	n, nok := nano.(*types.Func)
-	z, zok := zone.(*types.Func)
 	appendInt, aok := scope.Lookup("appendInt").(*types.Func)
-	if nok && zok && aok {
+	if nok && aok {
 		f.line(`if (p0.c - p0.n >= 10 && (p1.n == 10 || (p1.n == 16 && !memcmp(p1.p + 10, "Z07:00", 6))) && (p1.p[0] == '.' || p1.p[0] == ',') && !memcmp(p1.p + 1, "000000000", 9)) {`)
 		f.line("p0.p[p0.n++] = p1.p[0];")
 		f.line("p0 = %s(p0, %s(p_recv), 9);", f.g.function(appendInt, nil), f.g.function(n, nil))
 		f.line("p1.p += 10; p1.n -= 10;")
-		f.line("if (p1.n && p0.n < p0.c && %s(p_recv).r1 == 0) {", f.g.function(z, nil))
+		f.line("if (p1.n && p0.n < p0.c && local.r1 == 0) {")
 		f.line("p0.p[p0.n++] = 'Z'; p1.n = 0;")
 		f.line("}")
 		f.line("}")
