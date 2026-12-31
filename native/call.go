@@ -147,18 +147,25 @@ func (f *fn) callWith(e *ast.CallExpr, keep keeper, inner *fn) string {
 	// A fixed closure still needs its captured environment, but the callee
 	// is known and cannot be nil. Keep deferred and concurrent binding below.
 	if inner == f {
-		var closure, target string
+		var closure string
+		var target fixedLiteral
 		switch x := fun.(type) {
 		case *ast.FuncLit:
-			closure, target = f.literalFunction(x)
+			target.lit = x
+			closure, target.code = f.literalFunction(x)
 		case *ast.Ident:
 			obj := f.info.Uses[x]
 			closure, target = f.names[obj], f.fixed[obj]
 		}
-		if target != "" {
+		if target.lit != nil {
 			args := f.args(e, sig, keep, false, nil)
-			env := "(struct E_" + target + " *)" + closure
-			return target + "(" + strings.Join(append([]string{env}, args...), ", ") + ")"
+			env := "(struct E_" + target.code + " *)" + closure
+			if len(f.with.args) == 0 {
+				if result := f.inlineReturn(f.info, f.sigOf(target.lit), target.lit.Body, target.code, env, args); result != "" {
+					return result
+				}
+			}
+			return target.code + "(" + strings.Join(append([]string{env}, args...), ", ") + ")"
 		}
 	}
 	// A deferred or concurrent method call binds its receiver now. Use

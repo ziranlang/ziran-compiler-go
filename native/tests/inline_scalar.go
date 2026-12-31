@@ -32,6 +32,16 @@ func main() {
 		fmt.Println(bits.RotateLeft8(uint8(x), k), bits.RotateLeft16(uint16(x), k), bits.RotateLeft32(uint32(x), k), bits.RotateLeft64(x, k), bits.RotateLeft(uint(x), k), rotate31(x))
 	}
 	fmt.Println(unused(tick(), tick()), calls)
+	digit := func(x uint64) byte { return '0' + byte(x) }
+	for _, n := range []uint64{0, 9, 208, 255, 256, 1<<64 - 1} {
+		fmt.Println(digit(n), func(x uint64) int16 { return int16(int8(x)) }(n))
+	}
+	useFirst := func(a, b int) int { return a + a }
+	fmt.Println(useFirst(tick(), tick()), calls)
+	addCalls := func(a int) int { return a + calls }
+	fmt.Println(addCalls(4))
+	calls++
+	fmt.Println(addCalls(4))
 	unused(tick(), tick())
 	fmt.Println(calls, small(100, -5), twice(octet(180)), choose(false, false))
 	fmt.Println(shift(1, 7), quotient(-15, 4))

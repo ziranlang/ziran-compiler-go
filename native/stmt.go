@@ -191,9 +191,9 @@ func (f *fn) initializer(lhs, rhs ast.Expr) string {
 	}
 	value, target := f.literalFunction(lit)
 	if f.fixed == nil {
-		f.fixed = map[types.Object]string{}
+		f.fixed = map[types.Object]fixedLiteral{}
 	}
-	f.fixed[v] = target
+	f.fixed[v] = fixedLiteral{target, lit}
 	return value
 }
 

@@ -78,8 +78,8 @@ type fn struct {
 	sig      *types.Signature
 	names    map[types.Object]string
 	mutable  map[*types.Var]bool
-	fixed    map[types.Object]string // Immutable locals initialized with a function literal.
-	boxed    map[types.Object]bool   // See findBoxed.
+	fixed    map[types.Object]fixedLiteral // Immutable locals initialized with a function literal.
+	boxed    map[types.Object]bool         // See findBoxed.
 	results  []string
 	named    bool
 	deferred bool

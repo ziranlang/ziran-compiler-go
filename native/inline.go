@@ -81,16 +81,27 @@ func (f *fn) inlineScalar(obj *types.Func, name string, args []string) string {
 		for i, arg := range args {
 			args[i] = f.tmp(sig.Params().At(i).Type(), arg)
 		}
-		return f.profiledScalar(name, args, rotate(width, args[0], args[1]))
+		return f.profiledScalar(name, "", args, rotate(width, args[0], args[1]))
 	}
-	if len(decl.Body.List) != 1 {
+	return f.inlineReturn(f.g.home[obj.Pkg()].info, sig, decl.Body, name, "", args)
+}
+
+type fixedLiteral struct {
+	code string
+	lit  *ast.FuncLit
+}
+
+// Only parameters and constants may appear in the expansion. Keep the
+// original environment argument for calls made while profiling.
+func (f *fn) inlineReturn(info *types.Info, sig *types.Signature, body *ast.BlockStmt, name, env string, args []string) string {
+	if len(body.List) != 1 || sig.Results().Len() != 1 || len(args) == 0 || len(args) > 3 || len(args) != sig.Params().Len() {
 		return ""
 	}
-	ret, ok := decl.Body.List[0].(*ast.ReturnStmt)
+	ret, ok := body.List[0].(*ast.ReturnStmt)
 	if !ok || len(ret.Results) != 1 {
 		return ""
 	}
-	leaf := &fn{g: f.g, info: f.g.home[obj.Pkg()].info, names: map[types.Object]string{}}
+	leaf := &fn{g: f.g, info: info, names: map[types.Object]string{}}
 	for i := range args {
 		param := sig.Params().At(i)
 		if basicInfo(param.Type())&(types.IsInteger|types.IsBoolean) == 0 {
@@ -103,7 +114,7 @@ func (f *fn) inlineScalar(obj *types.Func, name string, args []string) string {
 		param := sig.Params().At(0)
 		if width, k := leaf.fixedRotate(expr, param); width != 0 {
 			args[0] = f.tmp(param.Type(), args[0])
-			return f.profiledScalar(name, args, rotate(width, args[0], k))
+			return f.profiledScalar(name, env, args, rotate(width, args[0], k))
 		}
 	}
 	budget := 12
@@ -121,12 +132,15 @@ func (f *fn) inlineScalar(obj *types.Func, name string, args []string) string {
 	if len(leaf.out) != 0 {
 		return ""
 	}
-	return f.profiledScalar(name, args, result)
+	return f.profiledScalar(name, env, args, result)
 }
 
-func (f *fn) profiledScalar(name string, args []string, result string) string {
+func (f *fn) profiledScalar(name, env string, args []string, result string) string {
 	if f.g.sources == nil {
 		return result
+	}
+	if env != "" {
+		args = append([]string{env}, args...)
 	}
 	return "(GO_CPU_ACTIVE ? " + name + "(" + strings.Join(args, ", ") + ") : " + result + ")"
 }
@@ -142,6 +156,12 @@ func (f *fn) scalarExpr(e ast.Expr, budget *int) bool {
 	switch x := ast.Unparen(e).(type) {
 	case *ast.Ident:
 		return f.names[f.info.Uses[x]] != ""
+	case *ast.CallExpr:
+		if len(x.Args) != 1 || !f.info.Types[ast.Unparen(x.Fun)].IsType() {
+			return false
+		}
+		return basicInfo(f.t(x))&types.IsInteger != 0 && basicInfo(f.t(x.Args[0]))&types.IsInteger != 0 &&
+			f.scalarExpr(x.Args[0], budget)
 	case *ast.UnaryExpr:
 		return x.Op != token.ARROW && f.scalarExpr(x.X, budget)
 	case *ast.BinaryExpr:
