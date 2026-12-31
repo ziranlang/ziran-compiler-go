@@ -655,7 +655,7 @@ func (g *gen) emit(made *instance) {
 		f.appendTimePrefix(made.fn)
 	case "time.nextStdChunk":
 		f.timeChunk(made.fn)
-	case "time.parse":
+	case "time.parse", "time.parseRFC3339":
 		f.parseTimestamp(made.fn)
 	case "time.getnum":
 		f.readTimeDigits(sig)

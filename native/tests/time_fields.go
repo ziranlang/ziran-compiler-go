@@ -6,6 +6,16 @@ import (
 )
 
 func main() {
+	for _, stamp := range []string{"0000-02-29T00:00:00", "1900-02-29T01:02:03", "2000-02-29T23:59:59", "2025-12-01 00:00:00", "2025-01-01T1:02:03", "", "x"} {
+		for _, suffix := range []string{"Z", ".Z", ".1Z", ".0001Z", ".123456789Z", ".999999999Z", ".0000000011Z", ".12xZ", ".9\xffZ", ",12Z", ".4+01:30", "-07:00", ""} {
+			value := stamp + suffix
+			v, err := time.Parse(time.RFC3339Nano, value)
+			fmt.Println(v.Unix(), v.Nanosecond(), v.Location(), err)
+			var w time.Time
+			err = w.UnmarshalText([]byte(value))
+			fmt.Println(w.Unix(), w.Nanosecond(), w.Location(), err)
+		}
+	}
 	for _, loc := range []*time.Location{time.UTC, time.FixedZone("YY", 20700)} {
 		for _, layout := range []string{time.DateTime, "2006-01-02T15:04:05"} {
 			for _, value := range []string{"0000-02-29 00:00:00", "2000-02-29T23:59:59", "1900-02-29 12:00:00", "2020-04-31 01:01:01", "2001-00-00 24:60:60", "2022-01-01  11:12:13", "2022-01-01 11:12:13.1"} {

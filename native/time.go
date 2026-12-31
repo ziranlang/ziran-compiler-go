@@ -147,26 +147,55 @@ func (f *fn) appendTimePrefix(obj *types.Func) {
 	f.line("}")
 }
 
-// Decode exact DateTime fields together. Leave flexible whitespace, fractions,
-// invalid fields and their ParseError details to the standard parser.
+// Decode the same date and clock fields for DateTime and RFC 3339. Go's
+// parser handles numeric offsets, flexible layouts and ParseError details.
 func (f *fn) parseTimestamp(obj *types.Func) {
 	sig := obj.Signature()
 	p, r := sig.Params(), sig.Results()
 	scope := obj.Pkg().Scope()
 	date, dok := scope.Lookup("Date").(*types.Func)
 	days, ok := scope.Lookup("daysIn").(*types.Func)
-	if !dok || !ok || sig.Recv() != nil || p.Len() != 4 || r.Len() != 2 ||
-		p.At(0).Type() != types.Typ[types.String] || p.At(1).Type() != types.Typ[types.String] ||
-		!types.Identical(p.At(2).Type(), types.NewPointer(scope.Lookup("Location").Type())) ||
-		!types.Identical(p.At(3).Type(), p.At(2).Type()) || !types.Identical(r.At(0).Type(), scope.Lookup("Time").Type()) ||
-		!types.Identical(r.At(1).Type(), types.Universe.Lookup("error").Type()) ||
+	if !dok || !ok || sig.Recv() != nil || r.Len() != 2 || !types.Identical(r.At(0).Type(), scope.Lookup("Time").Type()) ||
 		days.Signature().Params().Len() != 2 || days.Signature().Params().At(0).Type() != scope.Lookup("Month").Type() ||
 		days.Signature().Params().At(1).Type() != types.Typ[types.Int] {
 		return
 	}
-	f.line(`if (%sp0.n == 19 && p1.n == 19 && p2 && (p0.p[10] == 'T' || p0.p[10] == ' ') && !memcmp(p0.p, "2006-01-02", 10) && !memcmp(p0.p + 11, "15:04:05", 8)) {`, f.unprofiled())
-	f.line("const uint8_t *s = p1.p;")
-	f.line("if (s[4] == '-' && s[7] == '-' && s[10] == p0.p[10] && s[13] == ':' && s[16] == ':'")
+	location := types.NewPointer(scope.Lookup("Location").Type())
+	zone, nanos, status := "p2", "0", "(GoAny){}"
+	if obj.Name() == "parseRFC3339" {
+		utc, ok := scope.Lookup("UTC").(*types.Var)
+		if !ok || p.Len() != 2 || !types.Identical(p.At(1).Type(), location) || r.At(1).Type() != types.Typ[types.Bool] {
+			return
+		}
+		input := subst(p.At(0).Type(), f.with)
+		if !isString(input) && !isBytes(input, types.Uint8) {
+			return
+		}
+		zone, nanos, status = f.g.global(utc), "ns", "true"
+		// Reject a missing clock or wrong separator before allocating the
+		// decimal parser closure. Callers retry with the general parser.
+		f.line("if (%s(p0.n < 19 || p0.p[10] != 'T')) {", f.unprofiled())
+		f.traceEnd()
+		f.line("return (%s){};", f.g.result(sig))
+		f.line("}")
+		f.line("if (%s%s && (p0.n == 20 || (p0.n >= 22 && p0.n <= 30 && p0.p[19] == '.')) && p0.p[p0.n - 1] == 'Z') {", f.unprofiled(), zone)
+		f.line("const uint8_t *s = p0.p;")
+		f.line("int ns = 0, i = 20;")
+		f.line("while (i < p0.n - 1 && (uint32_t)(s[i] - '0') < 10) { ns = ns * 10 + (s[i] - '0'); i++; }")
+		f.line("bool valid = p0.n == 20 || i == p0.n - 1;")
+		f.line("if (ns) { while (i < 29) { ns *= 10; i++; } }")
+		f.line("if (valid")
+	} else {
+		if p.Len() != 4 || p.At(0).Type() != types.Typ[types.String] || p.At(1).Type() != types.Typ[types.String] ||
+			!types.Identical(p.At(2).Type(), location) || !types.Identical(p.At(3).Type(), location) ||
+			!types.Identical(r.At(1).Type(), types.Universe.Lookup("error").Type()) {
+			return
+		}
+		f.line(`if (%sp0.n == 19 && p1.n == 19 && p2 && (p0.p[10] == 'T' || p0.p[10] == ' ') && !memcmp(p0.p, "2006-01-02", 10) && !memcmp(p0.p + 11, "15:04:05", 8)) {`, f.unprofiled())
+		f.line("const uint8_t *s = p1.p;")
+		f.line("if (s[10] == p0.p[10]")
+	}
+	f.line("&& s[4] == '-' && s[7] == '-' && s[13] == ':' && s[16] == ':'")
 	for _, i := range timestampPairs {
 		f.line("&& (uint32_t)(s[%d] - '0') < 10 && (uint32_t)(s[%d] - '0') < 10", i, i+1)
 	}
@@ -177,9 +206,9 @@ func (f *fn) parseTimestamp(obj *types.Func) {
 	}
 	f.line("int year = century * 100 + yy;")
 	f.line("if (month >= 1 && month <= 12 && day >= 1 && hour < 24 && minute < 60 && second < 60 && day <= %s(month, year)) {", f.g.function(days, nil))
-	f.line("%s parsed = %s(year, month, day, hour, minute, second, 0, p2);", f.g.result(date.Signature()), f.g.function(date, nil))
+	f.line("%s parsed = %s(year, month, day, hour, minute, second, %s, %s);", f.g.result(date.Signature()), f.g.function(date, nil), nanos, zone)
 	f.traceEnd()
-	f.line("return (%s){parsed, (GoAny){}};", f.g.result(sig))
+	f.line("return (%s){parsed, %s};", f.g.result(sig), status)
 	f.line("}")
 	f.line("}")
 	f.line("}")
