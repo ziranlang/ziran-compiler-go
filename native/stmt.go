@@ -885,6 +885,65 @@ func (f *fn) rangeAssign(s *ast.RangeStmt, key string, kt types.Type, value stri
 	}
 }
 
+// histogram recognizes a byte range whose only effect is incrementing a
+// fixed array counter. The table must be a variable or a field reached
+// without evaluating user code. A short or empty input still takes the
+// normal loop, so a nil receiver is checked only on an actual access.
+func (f *fn) histogram(s *ast.RangeStmt, items, count, i string) bool {
+	if s.Tok != token.DEFINE || len(s.Body.List) != 1 || !isBytes(f.t(s.X), types.Uint8) {
+		return false
+	}
+	key, ok := s.Key.(*ast.Ident)
+	if !ok || key.Name != "_" {
+		return false
+	}
+	value, ok := s.Value.(*ast.Ident)
+	if !ok || value.Name == "_" {
+		return false
+	}
+	inc, ok := s.Body.List[0].(*ast.IncDecStmt)
+	if !ok || inc.Tok != token.INC {
+		return false
+	}
+	x, ok := ast.Unparen(inc.X).(*ast.IndexExpr)
+	if !ok {
+		return false
+	}
+	index, ok := ast.Unparen(x.Index).(*ast.Ident)
+	if !ok || f.info.Uses[index] != f.info.Defs[value] {
+		return false
+	}
+	table, ok := under(f.t(x.X)).(*types.Array)
+	if !ok || table.Len() < 256 || basicInfo(table.Elem())&types.IsUnsigned == 0 {
+		return false
+	}
+	base := ast.Unparen(x.X)
+	if field, ok := base.(*ast.SelectorExpr); ok {
+		selection := f.info.Selections[field]
+		if selection == nil || selection.Kind() != types.FieldVal || len(selection.Index()) != 1 {
+			return false
+		}
+		base = ast.Unparen(field.X)
+	}
+	if _, ok := base.(*ast.Ident); !ok {
+		return false
+	}
+	f.line("int64_t %s = 0;", i)
+	f.line("if (%s >= 8) {", count)
+	f.traceAt(inc.Pos())
+	bins := f.next("bins")
+	f.line("%s *%s = %s.v;", f.g.c(table.Elem()), bins, f.operand(x.X))
+	f.line("for (; %s <= %s - 8; %s += 8) {", i, count, i)
+	f.traceAt(inc.Pos())
+	// Keep the increments in source order even if input aliases the counters.
+	for offset := range 8 {
+		f.line("%s[%s[%s + %d]]++;", bins, items, i, offset)
+	}
+	f.line("}")
+	f.line("}")
+	return true
+}
+
 func (f *fn) ranges(s *ast.RangeStmt, label string) {
 	t := f.t(s.X)
 	f.line("{")
@@ -893,7 +952,11 @@ func (f *fn) ranges(s *ast.RangeStmt, label string) {
 	integer := types.Typ[types.Int]
 	i := f.next("i")
 	array := func(items string, elem types.Type, count string) {
-		f.line("for (int64_t %s = 0; %s < %s; %s++) {", i, i, count, i)
+		if f.histogram(s, items, count, i) {
+			f.line("for (; %s < %s; %s++) {", i, count, i)
+		} else {
+			f.line("for (int64_t %s = 0; %s < %s; %s++) {", i, i, count, i)
+		}
 		f.rangeAssign(s, i, integer, elementAt(items, i, elem), elem)
 	}
 	switch u := under(t).(type) {
