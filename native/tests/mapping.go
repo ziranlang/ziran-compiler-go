@@ -49,7 +49,7 @@ func main() {
 	println(pos)
 	_, err = f.WriteAt([]byte("x"), -1)
 	println(err != nil)
-	data, err := syscall.Mmap(int(f.Fd()), int64(p), 5, rw, syscall.MAP_PRIVATE)
+	data, err := syscall.Mmap(int(f.Fd()), int64(p), 5, rw, syscall.MAP_FILE|syscall.MAP_PRIVATE)
 	check(err)
 	check(f.Close())
 	println(string(data))

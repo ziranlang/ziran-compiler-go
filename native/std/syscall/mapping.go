@@ -12,6 +12,7 @@ const (
 	PROT_READ     = 1
 	PROT_WRITE    = 2
 	PROT_EXEC     = 4
+	MAP_FILE      = 0
 	MAP_SHARED    = 1
 	MAP_PRIVATE   = 2
 	MAP_FIXED     = 16
