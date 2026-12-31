@@ -651,6 +651,8 @@ func (g *gen) emit(made *instance) {
 		if ok && types.Identical(table.Type(), types.NewArray(types.Typ[types.Uint8], 128)) {
 			f.quoteEscape = table
 		}
+	case "time.appendFormat":
+		f.appendTimePrefix(made.fn)
 	case "time.nextStdChunk":
 		f.timeChunk(made.fn)
 	case "time.getnum":

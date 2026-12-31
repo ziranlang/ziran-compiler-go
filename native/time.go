@@ -91,3 +91,41 @@ func (f *fn) readTimeDigits(sig *types.Signature) {
 	f.line("}")
 	f.line("}")
 }
+
+// Emit the fixed date and clock together when they fit without growth. Go's
+// formatter still handles the suffix, including fractional seconds and zones.
+func (f *fn) appendTimePrefix(obj *types.Func) {
+	sig := obj.Signature()
+	p, r := sig.Params(), sig.Results()
+	bytes := types.NewSlice(types.Typ[types.Byte])
+	scope := obj.Pkg().Scope()
+	if sig.Recv() == nil || !types.Identical(sig.Recv().Type(), scope.Lookup("Time").Type()) ||
+		p.Len() != 2 || r.Len() != 1 || !types.Identical(p.At(0).Type(), bytes) || p.At(1).Type() != types.Typ[types.String] || !types.Identical(r.At(0).Type(), bytes) {
+		return
+	}
+	date, _, _ := types.LookupFieldOrMethod(sig.Recv().Type(), false, obj.Pkg(), "Date")
+	clock, _, _ := types.LookupFieldOrMethod(sig.Recv().Type(), false, obj.Pkg(), "Clock")
+	d, dok := date.(*types.Func)
+	c, cok := clock.(*types.Func)
+	if !dok || !cok {
+		return
+	}
+	f.line(`if (%sp0.c - p0.n >= 19 && p1.n >= 19 && (p1.p[10] == 'T' || p1.p[10] == ' ') && !memcmp(p1.p, "2006-01-02", 10) && !memcmp(p1.p + 11, "15:04:05", 8)) {`, f.unprofiled())
+	f.line("%s d = %s(p_recv);", f.g.result(d.Signature()), f.g.function(d, nil))
+	f.line("if ((uint64_t)d.r0 < 10000) {")
+	f.line("%s t = %s(p_recv);", f.g.result(c.Signature()), f.g.function(c, nil))
+	f.line("uint8_t *out = p0.p + p0.n;")
+	f.line("out[4] = out[7] = '-'; out[10] = p1.p[10]; out[13] = out[16] = ':';")
+	for i, field := range []string{"d.r0 / 100", "d.r0 % 100", "d.r1", "d.r2", "t.r0", "t.r1", "t.r2"} {
+		at := [...]int{0, 2, 5, 8, 11, 14, 17}[i]
+		f.line("out[%d] = '0' + (%s) / 10; out[%d] = '0' + (%s) %% 10;", at, field, at+1, field)
+	}
+	f.line("p0.n += 19;")
+	f.line("if (p1.n == 19) {")
+	f.traceEnd()
+	f.line("return p0;")
+	f.line("}")
+	f.line("p1.p += 19; p1.n -= 19;")
+	f.line("}")
+	f.line("}")
+}
