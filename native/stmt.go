@@ -1123,10 +1123,28 @@ func (f *fn) ranges(s *ast.RangeStmt, label string) {
 
 // runs reports whether evaluating E can do more than read memory.
 func runs(e ast.Expr) bool {
+	return runsWithInfo(e, nil)
+}
+
+// Slice bounds can read a length or convert an integer without changing
+// the source header. Still inspect the operands for nested calls or receives.
+func runsWithInfo(e ast.Expr, info *types.Info) bool {
 	found := false
 	ast.Inspect(e, func(n ast.Node) bool {
 		switch n := n.(type) {
 		case *ast.CallExpr:
+			if info != nil && len(n.Args) == 1 {
+				fun := ast.Unparen(n.Fun)
+				if info.Types[fun].IsType() && basicInfo(info.TypeOf(n))&types.IsInteger != 0 && basicInfo(info.TypeOf(n.Args[0]))&types.IsInteger != 0 {
+					return true
+				}
+				if id, ok := fun.(*ast.Ident); ok {
+					obj := info.Uses[id]
+					if obj == types.Universe.Lookup("len") || obj == types.Universe.Lookup("cap") {
+						return true
+					}
+				}
+			}
 			found = true
 		case *ast.UnaryExpr:
 			found = found || n.Op == token.ARROW

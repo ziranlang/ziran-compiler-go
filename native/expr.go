@@ -855,7 +855,10 @@ func (f *fn) sliceWithFields(e *ast.SliceExpr, fields *stringFields) string {
 		// Reuse a local header only when no bound can change it. A call
 		// may replace the source through an alias before we check the bounds.
 		base = f.expr(e.X)
-		if !simple(base) || e.Low != nil && runs(e.Low) || e.High != nil && runs(e.High) || e.Max != nil && runs(e.Max) {
+		changesHeader := func(bound ast.Expr) bool {
+			return bound != nil && runsWithInfo(bound, f.info)
+		}
+		if !simple(base) || changesHeader(e.Low) || changesHeader(e.High) || changesHeader(e.Max) {
 			base = f.snapshot(t, base)
 		}
 	}

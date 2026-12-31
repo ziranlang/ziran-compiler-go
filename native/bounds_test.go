@@ -89,3 +89,41 @@ func scan(s string, b []byte) {
 		t.Fatalf("checked %d sites", count)
 	}
 }
+
+func TestSliceBoundEffects(t *testing.T) {
+	files := token.NewFileSet()
+	file, err := parser.ParseFile(files, "bounds.go", `package p
+func bounds(s string, b []byte, next func() string, c chan int) {
+ _ = s[:int64(len(s))-2]
+ _ = b[:len(b):cap(b)]
+ _ = s[:int64(len(next()))]
+ _ = b[:int(<-c)]
+ len := func(string) int { return 1 }
+ _ = s[:len(s)]
+}`, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Uses: map[*ast.Ident]types.Object{}}
+	if _, err := new(types.Config).Check("p", files, []*ast.File{file}, info); err != nil {
+		t.Fatal(err)
+	}
+	var checked int
+	ast.Inspect(file, func(n ast.Node) bool {
+		if x, ok := n.(*ast.SliceExpr); ok {
+			for _, bound := range []ast.Expr{x.High, x.Max} {
+				if bound == nil {
+					continue
+				}
+				if runsWithInfo(bound, info) != (checked >= 3) {
+					t.Errorf("wrong effects for %s at %v", types.ExprString(bound), files.Position(bound.Pos()))
+				}
+				checked++
+			}
+		}
+		return true
+	})
+	if checked != 6 {
+		t.Fatalf("checked %d bounds", checked)
+	}
+}
