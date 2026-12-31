@@ -4,10 +4,24 @@ import (
 	"bytes"
 	"fmt"
 	"regexp"
+	"runtime"
 	"strings"
 )
 
 func main() {
+	done := make(chan bool)
+	go func() {
+		fmt.Println(runtime.Stack(make([]byte, 512), false) > 0)
+		bounded := regexp.MustCompile(`^[A-Za-z0-9._:-]{1,160}$`)
+		for _, n := range []int{0, 1, 159, 160, 161} {
+			fmt.Println(bounded.MatchString(strings.Repeat("a", n)))
+		}
+		for _, expr := range []string{`([ab]){0,1000}?b`, `([ab]){0,1000}b`, `(?:a(?:b(?:c)??)?)??`} {
+			fmt.Println(regexp.MustCompile(expr).FindStringSubmatchIndex("abbb"))
+		}
+		done <- true
+	}()
+	<-done
 	const pattern = `(?P<word>\pL+)(?:-(\d+))?`
 	const text = "é-42 xy 77 日本-8"
 	b := []byte(text)

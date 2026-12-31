@@ -242,7 +242,7 @@ func (p *program) check(path string) (*types.Package, error) {
 	if item.Standard && path == "internal/reflectlite" {
 		files = append(files, filepath.Join(item.Dir, "..", "..", "reflect", "iter.go"))
 	}
-	if files == nil || edwards || item.Standard && (path == "iter" || path == "runtime/pprof" || path == "os" || path == "internal/syscall/unix" || path == "net") {
+	if files == nil || edwards || item.Standard && (path == "iter" || path == "regexp/syntax" || path == "runtime/pprof" || path == "os" || path == "internal/syscall/unix" || path == "net") {
 		for _, name := range item.GoFiles {
 			// Keep the installed toolchain's directory traversal, symlink
 			// resolution and inode comparisons. Only the descriptor operations
@@ -288,6 +288,15 @@ func (p *program) check(path string) (*types.Package, error) {
 		}
 		if item.Standard && path == "iter" && filepath.Base(name) == "iter.go" {
 			adaptIterator(file)
+		}
+		// Keep the toolchain's node compiler. Recursive calls pass through
+		// the overlay so long optional chains can be compiled iteratively.
+		if item.Standard && path == "regexp/syntax" && filepath.Base(name) == "compile.go" {
+			for _, d := range file.Decls {
+				if fn, ok := d.(*ast.FuncDecl); ok && fn.Recv != nil && fn.Name.Name == "compile" {
+					fn.Name.Name = "compileNode"
+				}
+			}
 		}
 		// Keep Go's implementation for single-use public keys. The overlay
 		// shares its point operations and fixed-base tables for repeated keys.
