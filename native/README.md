@@ -159,3 +159,33 @@ separate call through an `any` destination. It checks every decoded field.
 `python3 tests/benchmark.py --ed25519` measures 64 signatures, 64 verifications
 with one public key and 64 verifications with rotating keys separately. These
 are steady-state times. Initial table setup is outside the best iteration.
+
+### In-memory SQLite
+
+The `github.com/mattn/go-sqlite3` overlay implements the `database/sql` driver
+boundary using the shared SQLite C99 statement provider. SQLite 3.50.4 (public
+domain) owns parsing, binding, execution, transactions and locking. The reference
+is mattn/go-sqlite3 v1.14.42 (MIT). The adapter uses the SDK's `<sqlite3.h>` and
+copies column bytes into Go storage before stepping again. Only SDK overlays can
+supply `native.h` alongside their bodyless Go declarations.
+
+This covers `:memory:` connections and individual statements with positional
+parameters. File and URI configuration, extensions, multiple statements per
+call, declared date conversions and interrupting an in-progress step remain
+outside this coverage. `database/sql` handles cancellation before execution.
+Use the SDK launcher so it loads the SQLite provider for the saved image.
+
+Run the comparison from this directory with the SQLite module built locally.
+The Go reference uses cgo. The ZX image uses the SDK provider.
+
+```sh
+sdk=$(cd ../../../../.. && pwd)
+export ZIRAN_ROOT="$sdk" SQLITE_HOME="$sdk/modules/sqlite/build/linux"
+export LD_LIBRARY_PATH="$SQLITE_HOME/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+work=$(mktemp -d)
+(cd tests/sqlite && CGO_ENABLED=1 go run -mod=readonly .) > "$work/reference"
+go run . -root "$PWD" -o "$work/driver.c" tests/sqlite
+"$sdk/build/ziran-compile-c99" build "$work/driver.c" -o "$work/driver.zx"
+"$sdk/ziran" run "$work/driver.zx" > "$work/result"
+diff -u "$work/reference" "$work/result"
+```

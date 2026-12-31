@@ -444,6 +444,21 @@ func run() (err error) {
 		}
 		text = strings.Replace(text, "#include \""+name+"\"\n", string(part), 1)
 	}
+	// Only compiler-owned overlays can supply C99 definitions for their
+	// bodyless declarations. Never search the application's package directory.
+	for _, item := range p.order {
+		if !filepath.IsLocal(item.ImportPath) || len(p.replaced(item.ImportPath)) == 0 {
+			continue
+		}
+		part, err := os.ReadFile(filepath.Join(p.overlay, item.ImportPath, "native.h"))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		text += "\n" + string(part) + "\n"
+	}
 	return os.WriteFile(*output, compile(p, main, text), 0o644)
 }
 
