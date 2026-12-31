@@ -6,6 +6,23 @@ import (
 )
 
 func main() {
+	for _, ns := range []int{0, 1, 10, 9999, 10000, 99999999, 100000000, 900000010, 999999999} {
+		t := time.Unix(0, int64(ns)).UTC()
+		for _, layout := range []string{".000000000", ".999999999", ",000", ",999999"} {
+			for room := 0; room <= 11; room++ {
+				var buf [12]byte
+				buf[0] = '>'
+				b := t.AppendFormat(buf[:1:room+1], layout)
+				fmt.Println(string(b), buf)
+			}
+		}
+	}
+	for _, layout := range []string{"1", "01", "2", "02", "15", "04", "05", "1/2"} {
+		for _, value := range []string{"", "0", "2", "00", "01", "12", "31", "59", "99", "02/3", "2/03", "3/", "/2", "1:", "\xff0", "0\x00"} {
+			v, err := time.Parse(layout, value)
+			fmt.Println(v.Unix(), err)
+		}
+	}
 	for _, year := range []int{-12345, -1, 0, 1, 99, 100, 999, 1000, 2006, 9999, 10000} {
 		t := time.Date(year, 11, 9, 17, 8, 59, 123456789, time.FixedZone("XX", -19800))
 		for _, layout := range []string{

@@ -653,6 +653,8 @@ func (g *gen) emit(made *instance) {
 		}
 	case "time.nextStdChunk":
 		f.timeChunk(made.fn)
+	case "time.getnum":
+		f.readTimeDigits(sig)
 	case "time.appendInt":
 		f.appendTimeDigits(sig)
 	case "hash/crc32.slicingUpdate":

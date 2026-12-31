@@ -12,10 +12,18 @@ func (f *fn) appendTimeDigits(sig *types.Signature) {
 		p.At(1).Type() != types.Typ[types.Int] || p.At(2).Type() != types.Typ[types.Int] {
 		return
 	}
-	f.line("if (%s((p2 == 2 && (uint64_t)p1 < 100) || (p2 == 4 && (uint64_t)p1 < 10000)) && p2 <= p0.c - p0.n) {", f.unprofiled())
+	f.line("if (%s((p2 == 2 && (uint64_t)p1 < 100) || (p2 == 4 && (uint64_t)p1 < 10000) || (p2 == 9 && (uint64_t)p1 < 1000000000)) && p2 <= p0.c - p0.n) {", f.unprofiled())
 	f.line("uint8_t *out = p0.p + p0.n;")
 	f.line("uint32_t value = (uint32_t)p1;")
-	f.line("if (p2 == 4) {")
+	// Fractional seconds always start with nine digits, even when the
+	// layout subsequently truncates or trims the result.
+	f.line("if (p2 == 9) {")
+	for i := 8; i >= 4; i-- {
+		f.line("out[%d] = '0' + value %% 10;", i)
+		f.line("value /= 10;")
+	}
+	f.line("}")
+	f.line("if (p2 >= 4) {")
 	f.line("out[0] = '0' + value / 1000;")
 	f.line("out[1] = '0' + value / 100 %% 10;")
 	f.line("out += 2;")
@@ -62,6 +70,24 @@ func (f *fn) timeChunk(obj *types.Func) {
 	f.line("if (code) {")
 	f.traceEnd()
 	f.line("return (%s){(GoString){p0.p, start}, code, (GoString){end == p0.n ? p0.p : p0.p + end, p0.n - end}};", f.g.result(sig))
+	f.line("}")
+	f.line("}")
+}
+
+// With two decimal digits available, getnum consumes both regardless of
+// the fixed-width flag. Let Go handle shorter fields and syntax errors.
+func (f *fn) readTimeDigits(sig *types.Signature) {
+	p, r := sig.Params(), sig.Results()
+	if sig.Recv() != nil || p.Len() != 2 || r.Len() != 3 || p.At(0).Type() != types.Typ[types.String] ||
+		p.At(1).Type() != types.Typ[types.Bool] || r.At(0).Type() != types.Typ[types.Int] ||
+		r.At(1).Type() != types.Typ[types.String] || !types.Identical(r.At(2).Type(), types.Universe.Lookup("error").Type()) {
+		return
+	}
+	f.line("if (%sp0.n >= 2) {", f.unprofiled())
+	f.line("uint32_t a = p0.p[0] - '0', b = p0.p[1] - '0';")
+	f.line("if (a < 10 && b < 10) {")
+	f.traceEnd()
+	f.line("return (%s){10 * a + b, (GoString){p0.n == 2 ? p0.p : p0.p + 2, p0.n - 2}, (GoAny){}};", f.g.result(sig))
 	f.line("}")
 	f.line("}")
 }
