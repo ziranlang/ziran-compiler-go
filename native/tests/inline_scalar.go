@@ -33,6 +33,19 @@ func main() {
 		wide := uint64(x) + 1<<32
 		fmt.Println(wide >= 8192 && wide <= 8202, x >= 8192 && values[0] <= 8202)
 	}
+	for _, x := range []int32{-1 << 31, -100, -1, 0, 9, 10, 23, 24, 1<<31 - 1} {
+		values := []int32{x}
+		fmt.Println(x < 0 || x > 9, x >= -100 && x <= -1, x >= -1<<31 && x <= 1<<31-1,
+			values[0] >= -1 && values[0] <= 23, x != 0 && values[0] >= 0 && values[0] <= 9)
+		y := int64(x) + 1<<32
+		fmt.Println(y < 0 || y > 9, x == 0 || x < 1 || x > 23)
+	}
+	for i := -128; i < 128; i++ {
+		v := int8(i)
+		if (v >= -12 && v <= 22) != (i >= -12 && i <= 22) {
+			panic(i)
+		}
+	}
 	calls := 0
 	tick := func() int { calls++; return calls }
 	fmt.Println(bits.RotateLeft64(uint64(tick()), tick()), calls)

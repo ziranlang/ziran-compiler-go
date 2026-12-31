@@ -1074,10 +1074,10 @@ func (f *fn) literalEqual(value string, literal ast.Expr) string {
 	return fmt.Sprintf("(%s.n == %d && !memcmp(%s.p, %s, %d))", value, len(s), value, quote(s), len(s))
 }
 
-// Combine adjacent tests of the same unsigned value. Keep the first checked load
+// Combine adjacent tests of the same integer value. Keep the first checked load
 // after any preceding && or || operands so an out-of-range index still panics
 // exactly when the original expression would evaluate it.
-func (f *fn) unsignedInterval(e *ast.BinaryExpr) (ast.Expr, func() string) {
+func (f *fn) integerInterval(e *ast.BinaryExpr) (ast.Expr, func() string) {
 	lowOp, highOp, test := token.GEQ, token.LEQ, "<="
 	if e.Op == token.LOR {
 		lowOp, highOp, test = token.LSS, token.GTR, ">"
@@ -1101,13 +1101,13 @@ func (f *fn) unsignedInterval(e *ast.BinaryExpr) (ast.Expr, func() string) {
 		return ok && match && f.info.Uses[i] != nil && f.info.Uses[i] == f.info.Uses[j]
 	}
 	// Subtraction modulo 2^32 preserves an inclusive interval for any
-	// unsigned operand up to 32 bits, including named types.
+	// operand up to 32 bits, including signed ranges crossing zero.
 	basic, ok := under(f.t(lower.X)).(*types.Basic)
 	if !ok {
 		return nil, nil
 	}
 	switch basic.Kind() {
-	case types.Uint8, types.Uint16, types.Uint32:
+	case types.Int8, types.Int16, types.Int32, types.Uint8, types.Uint16, types.Uint32:
 	default:
 		return nil, nil
 	}
@@ -1131,20 +1131,24 @@ func (f *fn) unsignedInterval(e *ast.BinaryExpr) (ast.Expr, func() string) {
 	if x == nil || y == nil {
 		return nil, nil
 	}
-	lo, exact := constant.Uint64Val(constant.ToInt(x))
-	hi, valid := constant.Uint64Val(constant.ToInt(y))
-	if !exact || !valid || lo > hi || hi > 1<<32-1 {
+	lo, exact := constant.Int64Val(constant.ToInt(x))
+	hi, valid := constant.Int64Val(constant.ToInt(y))
+	if !exact || !valid || lo > hi || lo < -1<<31 || hi > 1<<32-1 {
 		return nil, nil
 	}
 	return prefix, func() string {
-		return fmt.Sprintf("((uint32_t)(%s - %du) %s %du)", f.expr(lower.X), lo, test, hi-lo)
+		value := f.expr(lower.X)
+		if lo == 0 {
+			return fmt.Sprintf("((uint32_t)(%s) %s %du)", value, test, hi)
+		}
+		return fmt.Sprintf("((uint32_t)(%s - %du) %s %du)", value, uint32(lo), test, hi-lo)
 	}
 }
 
 func (f *fn) binaryExpr(e *ast.BinaryExpr) string {
 	if e.Op == token.LAND || e.Op == token.LOR {
 		first, emit := e.X, func() string { return f.expr(e.Y) }
-		if prefix, interval := f.unsignedInterval(e); interval != nil {
+		if prefix, interval := f.integerInterval(e); interval != nil {
 			if prefix == nil {
 				return interval()
 			}
