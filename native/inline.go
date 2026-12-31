@@ -292,3 +292,103 @@ func (f *fn) inlineStruct(pos token.Pos, obj *types.Func, name string, args []st
 	f.line("}")
 	return result
 }
+
+// inlineWord recognizes a single LittleEndian operation on b[offset:].
+// A failed combined check takes the original path so slicing and indexing
+// still produce distinct panics, with their original frames and arguments.
+func (f *fn) inlineWord(pos token.Pos, obj *types.Func, sig *types.Signature, name string, args []string) string {
+	if len(args) < 2 || len(args) > 3 || sig.Variadic() || sig.Params().Len() != len(args) || !isBytes(sig.Params().At(0).Type(), types.Uint8) || basicInfo(sig.Params().At(1).Type())&types.IsInteger == 0 {
+		return ""
+	}
+	decl := f.g.declared[obj]
+	if decl == nil || decl.Body == nil || len(decl.Body.List) != 1 || noInline(decl) {
+		return ""
+	}
+	var expr ast.Expr
+	var word types.Type
+	put := len(args) == 3
+	if put {
+		stmt, ok := decl.Body.List[0].(*ast.ExprStmt)
+		if !ok || sig.Results().Len() != 0 {
+			return ""
+		}
+		expr, word = stmt.X, sig.Params().At(2).Type()
+	} else {
+		stmt, ok := decl.Body.List[0].(*ast.ReturnStmt)
+		if !ok || len(stmt.Results) != 1 || sig.Results().Len() != 1 {
+			return ""
+		}
+		expr, word = stmt.Results[0], sig.Results().At(0).Type()
+	}
+	call, ok := ast.Unparen(expr).(*ast.CallExpr)
+	if !ok || len(call.Args) != len(args)-1 {
+		return ""
+	}
+	method, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
+	if !ok {
+		return ""
+	}
+	info := f.g.home[obj.Pkg()].info
+	recv, ok := ast.Unparen(method.X).(*ast.SelectorExpr)
+	if !ok || info.Selections[recv] != nil {
+		return ""
+	}
+	order, ok := info.Uses[recv.Sel].(*types.Var)
+	if !ok || order.Pkg() == nil || order.Pkg().Path() != "encoding/binary" || order.Name() != "LittleEndian" {
+		return ""
+	}
+	var width int
+	switch types.Unalias(word) {
+	case types.Typ[types.Uint16]:
+		width = 2
+	case types.Typ[types.Uint32]:
+		width = 4
+	case types.Typ[types.Uint64]:
+		width = 8
+	default:
+		return ""
+	}
+	want := fmt.Sprintf("Uint%d", width*8)
+	if put {
+		want = "Put" + want
+	}
+	if method.Sel.Name != want {
+		return ""
+	}
+	param := func(e ast.Expr, i int) bool {
+		id, ok := ast.Unparen(e).(*ast.Ident)
+		return ok && info.Uses[id] == obj.Signature().Params().At(i)
+	}
+	view, ok := ast.Unparen(call.Args[0]).(*ast.SliceExpr)
+	if !ok || view.High != nil || view.Low == nil || !param(view.X, 0) || !param(view.Low, 1) || put && !param(call.Args[1], 2) {
+		return ""
+	}
+	f.traceAt(pos)
+	for i, x := range args {
+		if !simple(x) || i == 2 {
+			args[i] = f.tmp(sig.Params().At(i).Type(), x)
+		}
+	}
+	buf, offset := args[0], args[1]
+	result, assign := "(void)0", ""
+	if !put {
+		result = f.next("t")
+		f.line("%s %s;", f.g.c(word), result)
+		assign = result + " = "
+	}
+	f.line("#if defined(GO_ON_ZX) || (defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)")
+	guard := ""
+	if f.g.sources != nil {
+		guard = "!GO_CPU_ACTIVE && "
+	}
+	f.line("if (%s%s.n >= %d && (uint64_t)%s <= (uint64_t)(%s.n - %d)) {", guard, buf, width, offset, buf, width)
+	if put {
+		f.line("memcpy(%s.p + %s, &%s, %d);", buf, offset, args[2], width)
+	} else {
+		f.line("memcpy(&%s, %s.p + %s, %d);", result, buf, offset, width)
+	}
+	f.line("} else")
+	f.line("#endif")
+	f.line("%s%s(%s);", assign, name, strings.Join(args, ", "))
+	return result
+}

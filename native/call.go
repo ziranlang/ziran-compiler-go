@@ -119,6 +119,9 @@ func (f *fn) callWith(e *ast.CallExpr, keep keeper, inner *fn) string {
 			if result := f.inlineScalar(object, name, args); result != "" {
 				return result
 			}
+			if result := f.inlineWord(e.Lparen, object, sig, name, args); result != "" {
+				return result
+			}
 			if result := f.inlineStruct(e.Lparen, object, name, args); result != "" {
 				return result
 			}
