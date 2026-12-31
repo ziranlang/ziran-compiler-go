@@ -6,14 +6,24 @@ import (
 )
 
 func main() {
+	// Keep local-zone matching deterministic across hosts and portable images.
+	time.Local = time.FixedZone("fixture", 20700)
 	for _, stamp := range []string{"0000-02-29T00:00:00", "1900-02-29T01:02:03", "2000-02-29T23:59:59", "2025-12-01 00:00:00", "2025-01-01T1:02:03", "", "x"} {
-		for _, suffix := range []string{"Z", ".Z", ".1Z", ".0001Z", ".123456789Z", ".999999999Z", ".0000000011Z", ".12xZ", ".9\xffZ", ",12Z", ".4+01:30", "-07:00", ""} {
+		for _, suffix := range []string{"Z", ".Z", ".1Z", ".0001Z", ".123456789Z", ".999999999Z", ".0000000011Z", ".12xZ", ".9\xffZ", ",12Z", ".4+01:30", "-07:00", "+00:00", "-00:00", ".+04:00", ".000000001-23:59", ".1234567890+01:00", "+24:00", "-05:60", "+6x:00", ""} {
 			value := stamp + suffix
 			v, err := time.Parse(time.RFC3339Nano, value)
 			fmt.Println(v.Unix(), v.Nanosecond(), v.Location(), err)
 			var w time.Time
 			err = w.UnmarshalText([]byte(value))
 			fmt.Println(w.Unix(), w.Nanosecond(), w.Location(), err)
+		}
+	}
+	for _, offset := range []int{0, 20700, -7200} {
+		local := time.FixedZone("match", offset)
+		for _, suffix := range []string{"Z", "+00:00", "+05:45", ".1-02:00", ".999999999+05:45"} {
+			v, err := time.ParseInLocation(time.RFC3339Nano, "2000-01-01T00:00:00"+suffix, local)
+			name, seconds := v.Zone()
+			fmt.Println(v.Unix(), v.Nanosecond(), name, seconds, v.Location() == local, err)
 		}
 	}
 	for _, loc := range []*time.Location{time.UTC, time.FixedZone("YY", 20700)} {

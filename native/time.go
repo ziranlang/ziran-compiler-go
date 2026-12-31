@@ -148,7 +148,7 @@ func (f *fn) appendTimePrefix(obj *types.Func) {
 }
 
 // Decode the same date and clock fields for DateTime and RFC 3339. Go's
-// parser handles numeric offsets, flexible layouts and ParseError details.
+// parser handles flexible layouts and ParseError details.
 func (f *fn) parseTimestamp(obj *types.Func) {
 	sig := obj.Signature()
 	p, r := sig.Params(), sig.Results()
@@ -162,6 +162,7 @@ func (f *fn) parseTimestamp(obj *types.Func) {
 	}
 	location := types.NewPointer(scope.Lookup("Location").Type())
 	zone, nanos, status := "p2", "0", "(GoAny){}"
+	var addSec, unixSec, lookup, setLoc, fixed *types.Func
 	if obj.Name() == "parseRFC3339" {
 		utc, ok := scope.Lookup("UTC").(*types.Var)
 		if !ok || p.Len() != 2 || !types.Identical(p.At(1).Type(), location) || r.At(1).Type() != types.Typ[types.Bool] {
@@ -171,6 +172,21 @@ func (f *fn) parseTimestamp(obj *types.Func) {
 		if !isString(input) && !isBytes(input, types.Uint8) {
 			return
 		}
+		// Use the same location lookup and time adjustment as the toolchain.
+		// In particular, an explicit zero offset need not mean UTC.
+		method := func(receiver types.Type, name string) *types.Func {
+			m, _, _ := types.LookupFieldOrMethod(receiver, true, obj.Pkg(), name)
+			fn, _ := m.(*types.Func)
+			return fn
+		}
+		t := types.NewPointer(r.At(0).Type())
+		addSec, unixSec, setLoc = method(t, "addSec"), method(t, "unixSec"), method(t, "setLoc")
+		lookup = method(location, "lookup")
+		fixed, _ = scope.Lookup("FixedZone").(*types.Func)
+		if addSec == nil || unixSec == nil || setLoc == nil || lookup == nil || fixed == nil ||
+			lookup.Signature().Results().Len() < 2 || lookup.Signature().Results().At(1).Type() != types.Typ[types.Int] {
+			return
+		}
 		zone, nanos, status = f.g.global(utc), "ns", "true"
 		// Reject a missing clock or wrong separator before allocating the
 		// decimal parser closure. Callers retry with the general parser.
@@ -178,13 +194,23 @@ func (f *fn) parseTimestamp(obj *types.Func) {
 		f.traceEnd()
 		f.line("return (%s){};", f.g.result(sig))
 		f.line("}")
-		f.line("if (%s%s && (p0.n == 20 || (p0.n >= 22 && p0.n <= 30 && p0.p[19] == '.')) && p0.p[p0.n - 1] == 'Z') {", f.unprofiled(), zone)
+		f.line("if (%s%s && p0.n >= 20 && p0.n <= 35) {", f.unprofiled(), zone)
 		f.line("const uint8_t *s = p0.p;")
-		f.line("int ns = 0, i = 20;")
-		f.line("while (i < p0.n - 1 && (uint32_t)(s[i] - '0') < 10) { ns = ns * 10 + (s[i] - '0'); i++; }")
-		f.line("bool valid = p0.n == 20 || i == p0.n - 1;")
-		f.line("if (ns) { while (i < 29) { ns *= 10; i++; } }")
-		f.line("if (valid")
+		f.line("int ns = 0, i = 19, offset = 0;")
+		f.line("if (s[i] == '.') {")
+		f.line("i++; while (i < p0.n && i < 29 && (uint32_t)(s[i] - '0') < 10) { ns = ns * 10 + (s[i] - '0'); i++; }")
+		f.line("if (ns) { for (int j = i; j < 29; j++) ns *= 10; }")
+		f.line("}")
+		f.line("bool numeric = p0.n - i == 6;")
+		f.line("bool valid = p0.n - i == 1 && s[i] == 'Z';")
+		f.line("if (numeric && (s[i] == '-' || s[i] == '+') && s[i+3] == ':' &&")
+		f.line("(uint32_t)(s[i+1]-'0') < 10 && (uint32_t)(s[i+2]-'0') < 10 &&")
+		f.line("(uint32_t)(s[i+4]-'0') < 6 && (uint32_t)(s[i+5]-'0') < 10) {")
+		f.line("int h = 10 * (s[i+1]-'0') + (s[i+2]-'0');")
+		f.line("valid = h < 24;")
+		f.line("offset = (h * 60 + 10 * (s[i+4]-'0') + (s[i+5]-'0')) * (s[i] == '-' ? -60 : 60);")
+		f.line("}")
+		f.line("if (valid && i != 20")
 	} else {
 		if p.Len() != 4 || p.At(0).Type() != types.Typ[types.String] || p.At(1).Type() != types.Typ[types.String] ||
 			!types.Identical(p.At(2).Type(), location) || !types.Identical(p.At(3).Type(), location) ||
@@ -207,6 +233,13 @@ func (f *fn) parseTimestamp(obj *types.Func) {
 	f.line("int year = century * 100 + yy;")
 	f.line("if (month >= 1 && month <= 12 && day >= 1 && hour < 24 && minute < 60 && second < 60 && day <= %s(month, year)) {", f.g.function(days, nil))
 	f.line("%s parsed = %s(year, month, day, hour, minute, second, %s, %s);", f.g.result(date.Signature()), f.g.function(date, nil), nanos, zone)
+	if fixed != nil {
+		f.line("if (numeric) {")
+		f.line("%s(&parsed, -offset);", f.g.function(addSec, nil))
+		f.line("int localOffset = %s(p1, %s(&parsed)).r1;", f.g.function(lookup, nil), f.g.function(unixSec, nil))
+		f.line("%s(&parsed, localOffset == offset ? p1 : %s((GoString){}, offset));", f.g.function(setLoc, nil), f.g.function(fixed, nil))
+		f.line("}")
+	}
 	f.traceEnd()
 	f.line("return (%s){parsed, %s};", f.g.result(sig), status)
 	f.line("}")
