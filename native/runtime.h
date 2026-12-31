@@ -661,6 +661,30 @@ static int go_encode(uint8_t *p, int64_t r) {
   return 4;
 }
 
+/* ASCII case changes preserve the byte length. Leave all other input,
+ * including malformed UTF-8, to the toolchain's Unicode mapping. */
+static bool go_ascii_case(GoString s, uint8_t first, GoString *result) {
+  bool changes = false;
+  for (int64_t i = 0; i < s.n; i++) {
+    uint8_t c = s.p[i];
+    if (c >= 128) {
+      return false;
+    }
+    changes |= (unsigned)(c - first) < 26;
+  }
+  if (!changes) {
+    *result = s;
+    return true;
+  }
+  uint8_t *p = go_new_plain(s.n);
+  for (int64_t i = 0; i < s.n; i++) {
+    uint8_t c = s.p[i];
+    p[i] = (unsigned)(c - first) < 26 ? c ^ 32 : c;
+  }
+  *result = (GoString){p, s.n};
+  return true;
+}
+
 static GoString go_text_of_rune(int64_t r) {
   uint8_t *p = go_new_plain(4);
   return (GoString){p, go_encode(p, r)};

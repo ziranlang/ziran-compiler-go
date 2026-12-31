@@ -620,6 +620,21 @@ func (g *gen) emit(made *instance) {
 	if g.sources != nil {
 		f.traceStart(made.name, functionName(made.fn), decl.Pos())
 	}
+	// Avoid constructing a strings.Builder for length-preserving ASCII maps.
+	if made.fn.Pkg().Path() == "strings" && sig.Recv() == nil {
+		switch made.fn.Name() {
+		case "ToUpper", "ToLower":
+			first := 'a'
+			if made.fn.Name() == "ToLower" {
+				first = 'A'
+			}
+			f.line("GoString mapped;")
+			f.line("if (go_ascii_case(p0, '%c', &mapped)) {", first)
+			f.traceEnd()
+			f.line("return mapped;")
+			f.line("}")
+		}
+	}
 	f.findBoxed(decl.Body)
 	if r := sig.Recv(); r != nil && len(decl.Recv.List[0].Names) > 0 {
 		f.param(f.info.Defs[decl.Recv.List[0].Names[0]], "p_recv")
