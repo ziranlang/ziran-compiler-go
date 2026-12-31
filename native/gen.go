@@ -716,6 +716,8 @@ func (g *gen) emit(made *instance) {
 			f.line("return (GoString){data, p0.n};")
 			f.line("}")
 		}
+	case "time.UTC":
+		f.timeUTC(made.fn)
 	case "time.Date":
 		f.utcDate(made.fn)
 	case "time.initLocal":

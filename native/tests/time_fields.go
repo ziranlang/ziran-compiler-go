@@ -6,6 +6,16 @@ import (
 )
 
 func main() {
+	// Compare values, not the current wall clock. Location changes must
+	// discard a monotonic reading without changing the instant.
+	now := time.Now()
+	for _, source := range []time.Time{now, now.Round(0), {}, time.Unix(-1, 999999999)} {
+		fmt.Println(source.UTC() == source.Round(0).UTC(), source.UTC().Equal(source))
+		for _, zone := range []*time.Location{time.UTC, time.FixedZone("UTC", 0), time.FixedZone("west", -12600)} {
+			converted := source.In(zone)
+			fmt.Println(converted.Location() == zone, converted.Equal(source), converted == converted.Round(0), converted.UTC() == source.Round(0).UTC())
+		}
+	}
 	for pair := range 100 {
 		t := time.Date(101*pair, time.Month(pair%12+1), pair%28+1, pair%24, pair%60, 59-pair%60, 0, time.UTC)
 		var buf [20]byte
@@ -39,6 +49,7 @@ func main() {
 	}
 	original := time.UTC
 	time.UTC = time.FixedZone("other", -7200)
+	fmt.Println(time.Unix(0, 0).UTC().Location() == original, time.Unix(0, 0).In(time.UTC).Location() == time.UTC)
 	fmt.Println(time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC).Unix())
 	time.UTC = original
 	saved := *original

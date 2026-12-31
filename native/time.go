@@ -5,6 +5,47 @@ import (
 	"go/types"
 )
 
+// Go represents UTC with a nil location, independently of the exported
+// time.UTC variable. Resolve the field from the toolchain's Time type.
+func (f *fn) utcLocation(pkg *types.Package, t types.Type, value string) string {
+	timeType, location := pkg.Scope().Lookup("Time"), pkg.Scope().Lookup("Location")
+	if timeType == nil || location == nil || !types.Identical(t, timeType.Type()) {
+		return ""
+	}
+	loc, path, _ := types.LookupFieldOrMethod(t, false, pkg, "loc")
+	if loc == nil || len(path) != 1 || !types.Identical(loc.Type(), types.NewPointer(location.Type())) {
+		return ""
+	}
+	field, _ := f.field(value, t, path)
+	return field
+}
+
+// A wall-only Time already stores seconds separately. Leave unpacking a
+// monotonic reading to the toolchain's setLoc and stripMono methods.
+func (f *fn) timeUTC(obj *types.Func) {
+	sig := obj.Signature()
+	if sig.Recv() == nil || sig.Params().Len() != 0 || sig.Results().Len() != 1 || !types.Identical(sig.Recv().Type(), sig.Results().At(0).Type()) {
+		return
+	}
+	t := sig.Recv().Type()
+	loc := f.utcLocation(obj.Pkg(), t, "p_recv")
+	flag, ok := obj.Pkg().Scope().Lookup("hasMonotonic").(*types.Const)
+	wall, path, _ := types.LookupFieldOrMethod(t, false, obj.Pkg(), "wall")
+	if loc == "" || !ok || wall == nil || len(path) != 1 || wall.Type() != types.Typ[types.Uint64] {
+		return
+	}
+	mask, exact := constant.Uint64Val(flag.Val())
+	if !exact || mask == 0 {
+		return
+	}
+	bits, _ := f.field("p_recv", t, path)
+	f.line("if (%s!(%s & %dull)) {", f.unprofiled(), bits, mask)
+	f.line("%s = 0;", loc)
+	f.traceEnd()
+	f.line("return p_recv;")
+	f.line("}")
+}
+
 // UTC dates with normalized clock fields need neither the five norm calls
 // nor a zone transition lookup. Keep the calendar arithmetic and Time
 // construction in the toolchain, including its special UTC representation.
@@ -24,9 +65,8 @@ func (f *fn) utcDate(obj *types.Func) {
 		return
 	}
 	zone, path, _ := types.LookupFieldOrMethod(utc.Type(), false, obj.Pkg(), "zone")
-	set, _, _ := types.LookupFieldOrMethod(types.NewPointer(sig.Results().At(0).Type()), false, obj.Pkg(), "setLoc")
-	setLoc, ok := set.(*types.Func)
-	if !ok || zone == nil || len(path) != 1 {
+	loc := f.utcLocation(obj.Pkg(), sig.Results().At(0).Type(), "instant")
+	if loc == "" || zone == nil || len(path) != 1 {
 		return
 	}
 	if _, ok := under(zone.Type()).(*types.Slice); !ok {
@@ -43,7 +83,8 @@ func (f *fn) utcDate(obj *types.Func) {
 	f.line("int64_t days = (int64_t)%s(p0, p1, p2) + (%dll);", f.g.function(days, nil), offset/86400)
 	f.line("int64_t sec = days * 86400 + p3 * 3600 + p4 * 60 + p5;")
 	f.line("%s instant = %s(sec, (int32_t)p6);", f.g.result(sig), f.g.function(unix, nil))
-	f.line("%s(&instant, p7);", f.g.function(setLoc, nil))
+	// unixTime constructs a wall-only instant, so no monotonic data needs stripping.
+	f.line("%s = 0;", loc)
 	f.traceEnd()
 	f.line("return instant;")
 	f.line("}")
