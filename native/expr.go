@@ -1048,20 +1048,24 @@ func (f *fn) literalEqual(value string, literal ast.Expr) string {
 }
 
 // Combine adjacent tests of the same byte. Keep the first checked load
-// after any preceding && operands so an out-of-range index still panics
+// after any preceding && or || operands so an out-of-range index still panics
 // exactly when the original expression would evaluate it.
 func (f *fn) byteInterval(e *ast.BinaryExpr) (ast.Expr, func() string) {
+	lowOp, highOp, test := token.GEQ, token.LEQ, "<="
+	if e.Op == token.LOR {
+		lowOp, highOp, test = token.LSS, token.GTR, ">"
+	}
 	upper, ok := ast.Unparen(e.Y).(*ast.BinaryExpr)
-	if !ok || upper.Op != token.LEQ {
+	if !ok || upper.Op != highOp {
 		return nil, nil
 	}
 	var prefix ast.Expr
 	lower, ok := ast.Unparen(e.X).(*ast.BinaryExpr)
-	if ok && lower.Op == token.LAND {
+	if ok && lower.Op == e.Op {
 		prefix = lower.X
 		lower, ok = ast.Unparen(lower.Y).(*ast.BinaryExpr)
 	}
-	if !ok || lower.Op != token.GEQ {
+	if !ok || lower.Op != lowOp {
 		return nil, nil
 	}
 	a, ok := ast.Unparen(lower.X).(*ast.IndexExpr)
@@ -1077,8 +1081,14 @@ func (f *fn) byteInterval(e *ast.BinaryExpr) (ast.Expr, func() string) {
 		j, match := ast.Unparen(y).(*ast.Ident)
 		return ok && match && f.info.Uses[i] != nil && f.info.Uses[i] == f.info.Uses[j]
 	}
-	if !same(a.X, b.X) || !same(a.Index, b.Index) || !types.Identical(under(f.t(a)), types.Typ[types.Uint8]) {
+	if !same(a.X, b.X) || !types.Identical(under(f.t(a)), types.Typ[types.Uint8]) {
 		return nil, nil
+	}
+	if !same(a.Index, b.Index) {
+		i, j := f.info.Types[a.Index].Value, f.info.Types[b.Index].Value
+		if i == nil || j == nil || !constant.Compare(i, token.EQL, j) {
+			return nil, nil
+		}
 	}
 	if _, slice := under(f.t(a.X)).(*types.Slice); !slice && !isString(f.t(a.X)) {
 		return nil, nil
@@ -1093,20 +1103,18 @@ func (f *fn) byteInterval(e *ast.BinaryExpr) (ast.Expr, func() string) {
 		return nil, nil
 	}
 	return prefix, func() string {
-		return fmt.Sprintf("((uint32_t)(%s - %du) <= %du)", f.expr(a), lo, hi-lo)
+		return fmt.Sprintf("((uint32_t)(%s - %du) %s %du)", f.expr(a), lo, test, hi-lo)
 	}
 }
 
 func (f *fn) binaryExpr(e *ast.BinaryExpr) string {
 	if e.Op == token.LAND || e.Op == token.LOR {
 		first, emit := e.X, func() string { return f.expr(e.Y) }
-		if e.Op == token.LAND {
-			if prefix, interval := f.byteInterval(e); interval != nil {
-				if prefix == nil {
-					return interval()
-				}
-				first, emit = prefix, interval
+		if prefix, interval := f.byteInterval(e); interval != nil {
+			if prefix == nil {
+				return interval()
 			}
+			first, emit = prefix, interval
 		}
 		left := f.expr(first)
 		start := len(f.temps)

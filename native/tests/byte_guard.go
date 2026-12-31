@@ -65,6 +65,7 @@ func interval(s string, i int, enabled bool) {
 			fmt.Println(v)
 		}
 	}()
+	fmt.Println(!enabled || i < 0 || s[i] < 128 || s[i] > 191)
 	fmt.Println(enabled && i >= 0 && s[i] >= 128 && s[i] <= 191)
 	if !enabled || i < 0 {
 		return
@@ -75,7 +76,27 @@ func interval(s string, i int, enabled bool) {
 		s[i] >= 128 && b[i] <= 191, s[offset(int64(i))] >= 128 && s[offset(int64(i))] <= 191, calls)
 }
 
+func outside(s string, i int) bool {
+	return s[i] < '0' || s[i] > '9'
+}
+
 func main() {
+	for v := 0; v <= 255; v++ {
+		b := []byte{'v', byte(v)}
+		s := string(b)
+		want := v < 48 || v > 57
+		if outside(s, 1) != want || (s[0] != 'v' || s[1] < 48 || s[1+0] > 57) != want || (b[1] < 48 || b[1] > 57) != want {
+			panic(v)
+		}
+		if !(s[1] < 48 || s[0] > 57) || (s[1] < 0 || s[1] > 255) {
+			panic(v)
+		}
+		calls = 0
+		_ = s[offset(1)] < 48 || s[offset(1)] > 57
+		if v < 48 && calls != 2 || v >= 48 && calls != 22 {
+			panic(calls)
+		}
+	}
 	for i := -1; i <= 6; i++ {
 		interval("\xff\x7f\x80\xbf\xc0", i, false)
 		interval("\xff\x7f\x80\xbf\xc0", i, true)
