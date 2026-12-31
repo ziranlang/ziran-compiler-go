@@ -28,13 +28,21 @@ func (f *fn) temporary(name string, t types.Type) {
 // A typed assignment can leave padding visible to the conservative
 // collector. For small struct and tuple results, overlay the private slot with
 // a byte array so a single volatile assignment also clears the padding.
+func paddedRecord(t types.Type) bool {
+	record, ok := under(t).(*types.Struct)
+	if !ok {
+		return false
+	}
+	n := sizes.Sizeof(record)
+	return n > 0 && n <= copyLimit && !pointerless(record) && !wordRecord(record)
+}
+
 func (f *fn) byteResult(t types.Type) bool {
 	if f.temps == nil {
 		return false
 	}
-	if record, ok := under(t).(*types.Struct); ok {
-		n := sizes.Sizeof(record)
-		return n > 0 && n <= copyLimit && !pointerless(record) && !wordRecord(record)
+	if paddedRecord(t) {
+		return true
 	}
 	r, ok := t.(*types.Tuple)
 	if !ok || pointerless(r) || wordRecord(r) {
@@ -82,6 +90,14 @@ func (f *fn) takeResult(object types.Object, t types.Type, value string) bool {
 	f.byteLocals[object] = temp.name
 	f.names[object] = value
 	return true
+}
+
+// Use an overlay rather than a typed zero so the volatile store spans
+// every byte of a small padded record, including any trailing padding.
+func (f *fn) byteSlot(result string, t types.Type, value string) {
+	c := f.g.c(t)
+	f.line("union { %s v; struct Clear_%s { uint8_t bytes[sizeof(%s)]; } volatile clear; } %s;", c, result, c, result)
+	f.line("%s.v = %s;", result, value)
 }
 
 func (f *fn) clearBytes(name string) {
@@ -192,6 +208,14 @@ func (f *fn) statements(body *ast.BlockStmt) {
 		}
 		if f.boxed[v] || !pointerless(subst(v.Type(), f.with)) {
 			dead[i] = append(dead[i], v)
+			// A copied local has no call result slot to adopt. Reserve an overlay
+			// only for variables that will actually be cleared after their last use.
+			if _, ret := body.List[i].(*ast.ReturnStmt); !ret && !f.boxed[v] && v.Pos() > body.Pos() && paddedRecord(subst(v.Type(), f.with)) {
+				if f.byteLocals == nil {
+					f.byteLocals = make(map[types.Object]string)
+				}
+				f.byteLocals[v] = ""
+			}
 		}
 	}
 	for i, s := range body.List {

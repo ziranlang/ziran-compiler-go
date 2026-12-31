@@ -205,6 +205,12 @@ func main() {
 	r := paddedStruct()
 	runtime.GC()
 	checkPadded(r.item, r.valid)
+	original := paddedStruct()
+	copied := original
+	original = result{}
+	runtime.GC()
+	checkPadded(copied.item, copied.valid)
+	runtime.GC()
 	boxedArgument(true)
 	boxedArgument(false)
 	tinyObjects()

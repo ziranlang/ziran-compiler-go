@@ -67,7 +67,7 @@ type gen struct {
 type fn struct {
 	loopSafe            map[ast.Expr]bool // Proven loop guards and element accesses.
 	temps               []heldTemp
-	byteLocals          map[types.Object]string // Locals owning a padded result slot.
+	byteLocals          map[types.Object]string // Padded locals. Empty until their slot is declared.
 	quoteEscape         *types.Var              // ASCII escape table for jsonwire.AppendQuote.
 	lastCall            *ast.CallExpr
 	lastVars            []*types.Var
@@ -1223,6 +1223,10 @@ func (f *fn) local(object types.Object, value string) {
 		f.line("%s *%s = %s;", f.g.c(t), name, f.g.allocate(t, ""))
 		f.line("*%s = %s;", name, value)
 		name = "(*" + name + ")"
+	} else if _, clear := f.byteLocals[object]; clear {
+		f.byteSlot(name, t, value)
+		f.byteLocals[object] = name
+		name += ".v"
 	} else {
 		f.line("%s %s = %s;", f.g.c(t), name, value)
 	}
