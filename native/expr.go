@@ -1077,13 +1077,20 @@ func (f *fn) literalEqual(value string, literal ast.Expr) string {
 // Combine adjacent tests of the same integer value. Keep the first checked load
 // after any preceding && or || operands so an out-of-range index still panics
 // exactly when the original expression would evaluate it.
-func (f *fn) integerInterval(e *ast.BinaryExpr) (ast.Expr, func() string) {
+func (f *fn) integerPair(e *ast.BinaryExpr) (ast.Expr, func() string) {
 	lowOp, highOp, test := token.GEQ, token.LEQ, "<="
 	if e.Op == token.LOR {
 		lowOp, highOp, test = token.LSS, token.GTR, ">"
 	}
 	upper, ok := ast.Unparen(e.Y).(*ast.BinaryExpr)
-	if !ok || upper.Op != highOp {
+	if !ok {
+		return nil, nil
+	}
+	pair := e.Op == token.LOR && upper.Op == token.EQL || e.Op == token.LAND && upper.Op == token.NEQ
+	if pair {
+		lowOp, highOp = upper.Op, upper.Op
+	}
+	if upper.Op != highOp {
 		return nil, nil
 	}
 	var prefix ast.Expr
@@ -1133,7 +1140,21 @@ func (f *fn) integerInterval(e *ast.BinaryExpr) (ast.Expr, func() string) {
 	}
 	lo, exact := constant.Int64Val(constant.ToInt(x))
 	hi, valid := constant.Int64Val(constant.ToInt(y))
-	if !exact || !valid || lo > hi || lo < -1<<31 || hi > 1<<32-1 {
+	if !exact || !valid || lo < -1<<31 || lo > 1<<32-1 || hi < -1<<31 || hi > 1<<32-1 {
+		return nil, nil
+	}
+	// Two constants that differ in a single bit describe exactly the two
+	// values obtained by ignoring that bit, for example 'e' and 'E'.
+	if pair {
+		bit := uint32(lo) ^ uint32(hi)
+		if bit == 0 || bit&(bit-1) != 0 {
+			return nil, nil
+		}
+		return prefix, func() string {
+			return fmt.Sprintf("(((uint32_t)(%s) | %du) %s %du)", f.expr(lower.X), bit, upper.Op, uint32(lo)|bit)
+		}
+	}
+	if lo > hi {
 		return nil, nil
 	}
 	return prefix, func() string {
@@ -1148,7 +1169,7 @@ func (f *fn) integerInterval(e *ast.BinaryExpr) (ast.Expr, func() string) {
 func (f *fn) binaryExpr(e *ast.BinaryExpr) string {
 	if e.Op == token.LAND || e.Op == token.LOR {
 		first, emit := e.X, func() string { return f.expr(e.Y) }
-		if prefix, interval := f.integerInterval(e); interval != nil {
+		if prefix, interval := f.integerPair(e); interval != nil {
 			if prefix == nil {
 				return interval()
 			}

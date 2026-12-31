@@ -46,6 +46,25 @@ func main() {
 			panic(i)
 		}
 	}
+	for i := 0; i < 256; i++ {
+		c := octet(i)
+		text := string([]byte{byte(i)})
+		if (text[0] == '.' || text[0] == ',') != (i == 46 || i == 44) || (c != 'E' && c != 'e') != (i != 69 && i != 101) {
+			panic(i)
+		}
+		if (c == '+' || c == '-') != (i == 43 || i == 45) {
+			panic(i)
+		}
+	}
+	for _, month := range []int32{-1 << 31, -1, 0, 4, 5, 6, 8, 9, 10, 11, 1<<31 - 1} {
+		fmt.Println(month == 4 || month == 6 || month == 9 || month == 11, month == -1<<31 || month == 0)
+	}
+	empty := ""
+	fmt.Println(len(empty) == 0 || empty[0] == 'e' || empty[0] == 'E', len(empty) > 0 && empty[0] != 'e' && empty[0] != 'E')
+	indexes := []byte{'e', 'E'}
+	indexCalls := 0
+	index := func() int { indexCalls++; return indexCalls - 1 }
+	fmt.Println(indexes[index()] == 'E' || indexes[index()] == 'e', indexCalls)
 	calls := 0
 	tick := func() int { calls++; return calls }
 	fmt.Println(bits.RotateLeft64(uint64(tick()), tick()), calls)
