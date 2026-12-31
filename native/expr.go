@@ -118,7 +118,7 @@ func (f *fn) expr(e ast.Expr) string {
 	case *ast.IndexListExpr:
 		return f.function(e)
 	case *ast.SliceExpr:
-		return f.slice(e)
+		return f.tmp(f.t(e), f.slice(e))
 	case *ast.StarExpr:
 		return f.place(e)
 	case *ast.TypeAssertExpr:
@@ -819,6 +819,8 @@ func (f *fn) sliceBounds(low, high, limit, size string, flags int) {
 	}
 }
 
+// slice checks the bounds and returns a header for immediate consumption.
+// The caller decides whether the result needs private storage.
 func (f *fn) slice(e *ast.SliceExpr) string {
 	t := f.t(e.X)
 	low, high, limit := "0", "-1", "-1"
@@ -831,7 +833,12 @@ func (f *fn) slice(e *ast.SliceExpr) string {
 	} else if isArray {
 		base = f.tmp(types.NewPointer(t), "&"+f.place(e.X))
 	} else {
-		base = f.tmp(t, f.expr(e.X))
+		// Reuse a local header only when no bound can change it. A call
+		// may replace the source through an alias before we check the bounds.
+		base = f.expr(e.X)
+		if !simple(base) || e.Low != nil && runs(e.Low) || e.High != nil && runs(e.High) || e.Max != nil && runs(e.Max) {
+			base = f.snapshot(t, base)
+		}
 	}
 	bound := func(x ast.Expr, to *string) {
 		if x != nil {
@@ -850,7 +857,7 @@ func (f *fn) slice(e *ast.SliceExpr) string {
 		if e.Low != nil {
 			data = fmt.Sprintf("(%s == %s ? %s : %s + %s)", low, high, data, data, low)
 		}
-		return f.tmp(t, fmt.Sprintf("(GoString){%s, %s - %s}", data, high, low))
+		return fmt.Sprintf("(GoString){%s, %s - %s}", data, high, low)
 	}
 	result := f.t(e)
 	c := f.g.c(result)
@@ -864,7 +871,7 @@ func (f *fn) slice(e *ast.SliceExpr) string {
 	if !zeroSize(under(result).(*types.Slice).Elem()) {
 		items += fmt.Sprintf(" + (%s == %s ? 0 : %s)", limit, low, low)
 	}
-	return f.tmp(result, fmt.Sprintf("(%s){%s, %s - %s, %s - %s}", c, items, high, low, limit, low))
+	return fmt.Sprintf("(%s){%s, %s - %s, %s - %s}", c, items, high, low, limit, low)
 }
 
 func orLength(e ast.Expr, value, length string) string {

@@ -196,6 +196,9 @@ func (f *fn) initializer(lhs, rhs ast.Expr) string {
 				f.lengths[v] = n
 			}
 		}
+		if !f.boxed[v] && types.Identical(v.Type(), f.t(slice)) {
+			return f.slice(slice)
+		}
 	}
 	lit, literal := ast.Unparen(rhs).(*ast.FuncLit)
 	if !literal {
