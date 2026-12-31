@@ -215,9 +215,15 @@ func (f *fn) appendTimePrefix(obj *types.Func) {
 	f.line("%s t = %s(local.r2);", f.g.result(clock.Signature()), f.g.function(clock, nil))
 	f.line("uint8_t *out = p0.p + p0.n;")
 	f.line("out[4] = out[7] = '-'; out[10] = p1.p[10]; out[13] = out[16] = ':';")
-	for i, field := range []string{"d.r0 / 100", "d.r0 % 100", "d.r1", "d.r2", "t.r0", "t.r1", "t.r2"} {
-		at := timestampPairs[i]
-		f.line("out[%d] = '0' + (%s) / 10; out[%d] = '0' + (%s) %% 10;", at, field, at+1, field)
+	// The year check and the calendar and clock ranges bound each pair to
+	// 00..99. Copy bytes so unaligned destinations work on either byte order.
+	var pairs [200]byte
+	for i := range 100 {
+		pairs[2*i], pairs[2*i+1] = '0'+byte(i/10), '0'+byte(i%10)
+	}
+	f.line("static const char pairs[] = %q;", string(pairs[:]))
+	for i, field := range []string{"(uint32_t)d.r0 / 100", "(uint32_t)d.r0 % 100", "d.r1", "d.r2", "t.r0", "t.r1", "t.r2"} {
+		f.line("memcpy(out + %d, pairs + 2 * (%s), 2);", timestampPairs[i], field)
 	}
 	f.line("p0.n += 19;")
 	f.line("p1.p += 19; p1.n -= 19;")
