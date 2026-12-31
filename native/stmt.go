@@ -1117,7 +1117,12 @@ func (f *fn) switches(s *ast.SwitchStmt, label string) {
 			} else if tag == "" {
 				test = f.equal(e.Pos(), f.expr(e), "1", f.t(e), types.Typ[types.Bool])
 			} else {
-				test = f.equal(e.Pos(), tag, f.expr(e), kind, f.t(e))
+				if isString(kind) {
+					test = f.literalEqual(tag, e)
+				}
+				if test == "" {
+					test = f.equal(e.Pos(), tag, f.expr(e), kind, f.t(e))
+				}
 			}
 			f.line("if (%s) goto %s;", test, names[i])
 		}

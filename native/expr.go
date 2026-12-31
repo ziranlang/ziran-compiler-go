@@ -974,6 +974,30 @@ func (f *fn) concat(e *ast.BinaryExpr) string {
 	return result
 }
 
+// Compare short string constants without constructing a second header or
+// dispatching on the width at run time. Evaluate the other operand once,
+// and check its length before touching any of its bytes.
+func (f *fn) literalEqual(value string, literal ast.Expr) string {
+	v := f.info.Types[literal].Value
+	if v == nil || v.Kind() != constant.String {
+		return ""
+	}
+	s := constant.StringVal(v)
+	if len(s) > 16 {
+		return ""
+	}
+	if len(s) == 0 {
+		return fmt.Sprintf("((%s).n == 0)", value)
+	}
+	if !simple(value) {
+		value = f.tmp(types.Typ[types.String], value)
+	}
+	if len(s) == 1 {
+		return fmt.Sprintf("(%s.n == 1 && %s.p[0] == %d)", value, value, s[0])
+	}
+	return fmt.Sprintf("(%s.n == %d && !memcmp(%s.p, %s, %d))", value, len(s), value, quote(s), len(s))
+}
+
 func (f *fn) binaryExpr(e *ast.BinaryExpr) string {
 	if e.Op == token.LAND || e.Op == token.LOR {
 		left := f.expr(e.X)
@@ -1013,6 +1037,18 @@ func (f *fn) binaryExpr(e *ast.BinaryExpr) string {
 	// Every nonempty string sorts after the empty string, including NUL.
 	// Compare lengths after evaluating the nonconstant operand exactly once.
 	if compareText {
+		if e.Op == token.EQL || e.Op == token.NEQ {
+			test := f.literalEqual(left, e.Y)
+			if test == "" {
+				test = f.literalEqual(right, e.X)
+			}
+			if test != "" {
+				if e.Op == token.NEQ {
+					return "(!" + test + ")"
+				}
+				return test
+			}
+		}
 		if v := f.info.Types[e.Y].Value; v != nil && constant.StringVal(v) == "" {
 			return fmt.Sprintf("((%s).n %s 0)", left, e.Op)
 		}
