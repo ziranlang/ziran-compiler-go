@@ -246,3 +246,38 @@ func (f *fn) parseTimestamp(obj *types.Func) {
 	f.line("}")
 	f.line("}")
 }
+
+// ZX has an image-local filesystem, so /etc/localtime cannot identify the
+// host zone. Resolve its IANA name against Go's embedded timezone database.
+// Keep the standard library's explicit TZ handling, including TZ="".
+func (f *fn) localTimezone(obj *types.Func) {
+	scope := obj.Pkg().Scope()
+	local, ok := scope.Lookup("localLoc").(*types.Var)
+	load, found := scope.Lookup("loadLocation").(*types.Func)
+	if !ok || !found || load.Signature().Params().Len() != 2 || load.Signature().Results().Len() != 2 {
+		return
+	}
+	record, ok := under(local.Type()).(*types.Struct)
+	if !ok || record.NumFields() == 0 || record.Field(0).Name() != "name" || !isString(record.Field(0).Type()) ||
+		!types.Identical(load.Signature().Params().At(1).Type(), types.NewSlice(types.Typ[types.String])) ||
+		!types.Identical(load.Signature().Results().At(0).Type(), types.NewPointer(local.Type())) {
+		return
+	}
+	f.line("#ifdef GO_ON_ZX")
+	f.line(`if (!getenv("TZ")) {`)
+	f.line("zx_value zone = zxv_locale(8, zxv_array());")
+	f.line("char *id = zxv_is_string(zone) ? zxv_utf8(zone) : NULL;")
+	f.line("if (id) {")
+	f.line("GoString *name = go_env_copy(id);")
+	f.line("free(id);")
+	f.line("%s location = %s(*name, (%s){});", f.g.result(load.Signature()), f.g.function(load, nil), f.g.c(load.Signature().Params().At(1).Type()))
+	f.line("if (location.r0) {")
+	f.line("%s = *location.r0;", f.g.global(local))
+	f.line(`%s.%s = GO_TEXT("Local", 5);`, f.g.global(local), fieldName(record, 0))
+	f.traceEnd()
+	f.line("return;")
+	f.line("}")
+	f.line("}")
+	f.line("}")
+	f.line("#endif")
+}

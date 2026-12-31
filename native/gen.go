@@ -704,6 +704,8 @@ func (g *gen) emit(made *instance) {
 		if ok && types.Identical(table.Type(), types.NewArray(types.Typ[types.Uint8], 128)) {
 			f.quoteEscape = table
 		}
+	case "time.initLocal":
+		f.localTimezone(made.fn)
 	case "time.appendFormat":
 		f.appendTimePrefix(made.fn)
 	case "time.nextStdChunk":
