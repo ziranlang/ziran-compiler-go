@@ -11,9 +11,79 @@ import (
 )
 
 func (f *fn) block(list []ast.Stmt) {
-	for _, s := range list {
-		f.stmt(s)
+	for i := 0; i < len(list); i++ {
+		if first, ok := list[i].(*ast.IfStmt); ok && f.entry == 0 && i+1 < len(list) {
+			if second, ok := list[i+1].(*ast.IfStmt); ok && f.mergeByteRanges(first, second) {
+				i++
+				continue
+			}
+		}
+		f.stmt(list[i])
 	}
+}
+
+// Two byte ranges separated by a single bit can share a range test when
+// both advance the same counter and continue. Keep traced branches separate
+// so each source line retains its own program counter.
+func (f *fn) mergeByteRanges(first, second *ast.IfStmt) bool {
+	type interval struct {
+		operand        ast.Expr
+		value, counter *types.Var
+		lo, hi         uint64
+	}
+	read := func(g *ast.IfStmt) (interval, bool) {
+		if g.Init != nil || g.Else != nil || len(g.Body.List) != 2 {
+			return interval{}, false
+		}
+		inc, ok := g.Body.List[0].(*ast.IncDecStmt)
+		branch, jump := g.Body.List[1].(*ast.BranchStmt)
+		if !ok || inc.Tok != token.INC || !jump || branch.Tok != token.CONTINUE || branch.Label != nil {
+			return interval{}, false
+		}
+		variable := func(e ast.Expr) *types.Var {
+			id, _ := ast.Unparen(e).(*ast.Ident)
+			v, _ := f.info.Uses[id].(*types.Var)
+			return v
+		}
+		both, ok := ast.Unparen(g.Cond).(*ast.BinaryExpr)
+		if !ok || both.Op != token.LAND {
+			return interval{}, false
+		}
+		a, left := ast.Unparen(both.X).(*ast.BinaryExpr)
+		b, right := ast.Unparen(both.Y).(*ast.BinaryExpr)
+		if !left || !right || a.Op != token.GEQ || b.Op != token.LEQ || !types.Identical(under(f.t(a.X)), types.Typ[types.Uint8]) {
+			return interval{}, false
+		}
+		v, counter := variable(a.X), variable(inc.X)
+		x, y := f.info.Types[a.Y].Value, f.info.Types[b.Y].Value
+		if v == nil || v != variable(b.X) || counter == nil || x == nil || y == nil {
+			return interval{}, false
+		}
+		lo, low := constant.Uint64Val(constant.ToInt(x))
+		hi, high := constant.Uint64Val(constant.ToInt(y))
+		return interval{a.X, v, counter, lo, hi}, low && high && lo <= hi && hi <= 255
+	}
+	a, ok := read(first)
+	if !ok {
+		return false
+	}
+	b, ok := read(second)
+	if !ok || a.value != b.value || a.counter != b.counter {
+		return false
+	}
+	if a.lo > b.lo {
+		a, b = b, a
+	}
+	bit := a.lo ^ b.lo
+	// The bit must stay clear throughout the lower interval. Otherwise
+	// folding it could also accept values in the gap between intervals.
+	if bit == 0 || bit&(bit-1) != 0 || a.hi-a.lo >= bit || a.hi&bit != 0 || b.hi != a.hi+bit {
+		return false
+	}
+	f.line("if ((uint32_t)((%s | %du) - %du) <= %du) {", f.expr(a.operand), bit, b.lo, b.hi-b.lo)
+	f.block(first.Body.List)
+	f.line("}")
+	return true
 }
 
 func (f *fn) braces(list []ast.Stmt) {
