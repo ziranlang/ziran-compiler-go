@@ -141,7 +141,7 @@ func (f *fn) callWith(e *ast.CallExpr, keep keeper, inner *fn) string {
 			if result := f.inlineAffix(e, object, name, args); result != "" {
 				return result
 			}
-			if result := f.inlineScalar(object, name, args); result != "" {
+			if result := f.inlineScalar(e, object, name, args); result != "" {
 				return result
 			}
 			if result := f.inlineWord(e.Lparen, object, sig, name, args); result != "" {
@@ -265,6 +265,14 @@ func (f *fn) args(e *ast.CallExpr, sig *types.Signature, keep keeper, local bool
 			if c, ok := ast.Unparen(e.Args[i]).(*ast.CallExpr); ok && len(c.Args) == 1 && f.info.Types[c.Args[0]].IsType() && types.Identical(t, f.t(c)) {
 				if id, ok := ast.Unparen(c.Fun).(*ast.Ident); ok && f.info.Uses[id] == types.Universe.Lookup("new") {
 					return f.g.allocate(pointee(t), "")
+				}
+			}
+			// A substring already has checked, stable bounds. Pass its header
+			// directly, avoiding a second GC root and its volatile clear. If a
+			// later argument emits statements, hold snapshots this operand first.
+			if target != nil && isString(t) {
+				if part, ok := ast.Unparen(e.Args[i]).(*ast.SliceExpr); ok && isString(f.t(part.X)) {
+					return "(" + f.slice(part) + ")"
 				}
 			}
 			// Borrow the string only for a proven read-only byte slice parameter.

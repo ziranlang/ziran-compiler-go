@@ -90,7 +90,7 @@ func (f *fn) inlineAffix(e *ast.CallExpr, obj *types.Func, name string, args []s
 // inlineScalar expands short integer and boolean expressions that cannot
 // panic, allocate, call another function or observe any other stack frame.
 // A running CPU profiler still gets the original function and source line.
-func (f *fn) inlineScalar(obj *types.Func, name string, args []string) string {
+func (f *fn) inlineScalar(call *ast.CallExpr, obj *types.Func, name string, args []string) string {
 	sig := obj.Signature()
 	decl := f.g.declared[obj]
 	if decl == nil || decl.Body == nil || builtIn[qualified(obj)] {
@@ -111,14 +111,14 @@ func (f *fn) inlineScalar(obj *types.Func, name string, args []string) string {
 	}
 	info := f.g.home[obj.Pkg()].info
 	if len(decl.Body.List) > 1 {
-		return f.inlineByteGuard(info, sig, decl.Body, name, args)
+		return f.inlineByteGuard(call, info, sig, decl.Body, name, args)
 	}
 	return f.inlineReturn(info, sig, decl.Body, name, "", args)
 }
 
 // Inline a byte classifier's first branch when it can return using only the
 // byte it just read. Keep the real frame for bounds failures and slow paths.
-func (f *fn) inlineByteGuard(info *types.Info, sig *types.Signature, body *ast.BlockStmt, name string, args []string) string {
+func (f *fn) inlineByteGuard(call *ast.CallExpr, info *types.Info, sig *types.Signature, body *ast.BlockStmt, name string, args []string) string {
 	if len(args) != 2 || len(body.List) < 3 || !isString(sig.Params().At(0).Type()) ||
 		basicInfo(sig.Params().At(1).Type())&types.IsInteger == 0 || basicInfo(sig.Results().At(0).Type())&(types.IsInteger|types.IsBoolean) == 0 {
 		return ""
@@ -162,8 +162,11 @@ func (f *fn) inlineByteGuard(info *types.Info, sig *types.Signature, body *ast.B
 	if last == nil {
 		return ""
 	}
+	// A directly supplied substring has already evaluated its base and
+	// bounds. Both the fast guard and the original call can read its fields.
+	_, substring := ast.Unparen(call.Args[0]).(*ast.SliceExpr)
 	for i, arg := range args {
-		if !simple(arg) {
+		if !simple(arg) && !(i == 0 && substring) {
 			args[i] = f.tmp(sig.Params().At(i).Type(), arg)
 		}
 	}

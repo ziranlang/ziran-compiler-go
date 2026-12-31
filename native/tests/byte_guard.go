@@ -48,6 +48,16 @@ func check(s string, i int64) {
 	fmt.Println(classify(text(s), offset(i)), lower(s, uint8(i)), mixed(s, i))
 }
 
+func substring(s string, lo, hi int, i int64) {
+	calls = 0
+	defer func() { fmt.Println(recover(), calls, slow) }()
+	fmt.Println(classify(text(s)[lo:hi], i))
+	fmt.Println(classify(s[:hi], func() int64 {
+		s = ""
+		return offset(i)
+	}()))
+}
+
 func main() {
 	const s = "_09az\x00\x80\xff"
 	for i := -1; i <= len(s); i++ {
@@ -55,4 +65,8 @@ func main() {
 	}
 	check("", 0)
 	check(s, 1<<62)
+	for i := -1; i <= len(s)+1; i++ {
+		substring(s, 1, i, 0)
+		substring(s, 0, len(s), int64(i))
+	}
 }
