@@ -1074,10 +1074,10 @@ func (f *fn) literalEqual(value string, literal ast.Expr) string {
 	return fmt.Sprintf("(%s.n == %d && !memcmp(%s.p, %s, %d))", value, len(s), value, quote(s), len(s))
 }
 
-// Combine adjacent tests of the same byte. Keep the first checked load
+// Combine adjacent tests of the same unsigned value. Keep the first checked load
 // after any preceding && or || operands so an out-of-range index still panics
 // exactly when the original expression would evaluate it.
-func (f *fn) byteInterval(e *ast.BinaryExpr) (ast.Expr, func() string) {
+func (f *fn) unsignedInterval(e *ast.BinaryExpr) (ast.Expr, func() string) {
 	lowOp, highOp, test := token.GEQ, token.LEQ, "<="
 	if e.Op == token.LOR {
 		lowOp, highOp, test = token.LSS, token.GTR, ">"
@@ -1095,30 +1095,37 @@ func (f *fn) byteInterval(e *ast.BinaryExpr) (ast.Expr, func() string) {
 	if !ok || lower.Op != lowOp {
 		return nil, nil
 	}
-	a, ok := ast.Unparen(lower.X).(*ast.IndexExpr)
-	if !ok {
-		return nil, nil
-	}
-	b, ok := ast.Unparen(upper.X).(*ast.IndexExpr)
-	if !ok {
-		return nil, nil
-	}
 	same := func(x, y ast.Expr) bool {
 		i, ok := ast.Unparen(x).(*ast.Ident)
 		j, match := ast.Unparen(y).(*ast.Ident)
 		return ok && match && f.info.Uses[i] != nil && f.info.Uses[i] == f.info.Uses[j]
 	}
-	if !same(a.X, b.X) || !types.Identical(under(f.t(a)), types.Typ[types.Uint8]) {
+	// Subtraction modulo 2^32 preserves an inclusive interval for any
+	// unsigned operand up to 32 bits, including named types.
+	basic, ok := under(f.t(lower.X)).(*types.Basic)
+	if !ok {
 		return nil, nil
 	}
-	if !same(a.Index, b.Index) {
-		i, j := f.info.Types[a.Index].Value, f.info.Types[b.Index].Value
-		if i == nil || j == nil || !constant.Compare(i, token.EQL, j) {
+	switch basic.Kind() {
+	case types.Uint8, types.Uint16, types.Uint32:
+	default:
+		return nil, nil
+	}
+	if !same(lower.X, upper.X) {
+		a, ok := ast.Unparen(lower.X).(*ast.IndexExpr)
+		b, match := ast.Unparen(upper.X).(*ast.IndexExpr)
+		if !ok || !match || !same(a.X, b.X) {
 			return nil, nil
 		}
-	}
-	if _, slice := under(f.t(a.X)).(*types.Slice); !slice && !isString(f.t(a.X)) {
-		return nil, nil
+		if !same(a.Index, b.Index) {
+			i, j := f.info.Types[a.Index].Value, f.info.Types[b.Index].Value
+			if i == nil || j == nil || !constant.Compare(i, token.EQL, j) {
+				return nil, nil
+			}
+		}
+		if _, slice := under(f.t(a.X)).(*types.Slice); !slice && !isString(f.t(a.X)) {
+			return nil, nil
+		}
 	}
 	x, y := f.info.Types[lower.Y].Value, f.info.Types[upper.Y].Value
 	if x == nil || y == nil {
@@ -1126,18 +1133,18 @@ func (f *fn) byteInterval(e *ast.BinaryExpr) (ast.Expr, func() string) {
 	}
 	lo, exact := constant.Uint64Val(constant.ToInt(x))
 	hi, valid := constant.Uint64Val(constant.ToInt(y))
-	if !exact || !valid || lo > hi || hi > 255 {
+	if !exact || !valid || lo > hi || hi > 1<<32-1 {
 		return nil, nil
 	}
 	return prefix, func() string {
-		return fmt.Sprintf("((uint32_t)(%s - %du) %s %du)", f.expr(a), lo, test, hi-lo)
+		return fmt.Sprintf("((uint32_t)(%s - %du) %s %du)", f.expr(lower.X), lo, test, hi-lo)
 	}
 }
 
 func (f *fn) binaryExpr(e *ast.BinaryExpr) string {
 	if e.Op == token.LAND || e.Op == token.LOR {
 		first, emit := e.X, func() string { return f.expr(e.Y) }
-		if prefix, interval := f.byteInterval(e); interval != nil {
+		if prefix, interval := f.unsignedInterval(e); interval != nil {
 			if prefix == nil {
 				return interval()
 			}
