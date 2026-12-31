@@ -16,6 +16,27 @@ func sum(s string, dst []byte) int {
 	return n
 }
 
+func parts(s string, b []byte) {
+	for i := 0; i < len(s); i++ {
+		fmt.Println(s[:i], s[i:i+1], s[i+1:], s[i:i])
+	}
+	for j := 0; j < len(b); j++ {
+		fmt.Println(b[:j+1], b[j+1:], cap(b[j+1:]))
+	}
+}
+
+func inverted(s string) {
+	for i := 0; i < len(s); i++ {
+		_ = s[i+1 : i]
+	}
+}
+
+func pastEnd(s string) {
+	for i := 0; i < len(s); i++ {
+		_ = s[:i+2]
+	}
+}
+
 func negative(s string) {
 	for i := -1; i < len(s); i++ {
 		_ = s[i]
@@ -72,8 +93,10 @@ func check(fn func(string)) {
 }
 
 func main() {
+	parts("abc", make([]byte, 3, 5))
+	parts("", nil)
 	fmt.Println(sum("", nil), sum("abc", make([]byte, 12)))
-	for _, fn := range []func(string){negative, increment, alias, header, shadow, other, shadowLen} {
+	for _, fn := range []func(string){inverted, pastEnd, negative, increment, alias, header, shadow, other, shadowLen} {
 		check(fn)
 	}
 }

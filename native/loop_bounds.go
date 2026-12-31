@@ -106,7 +106,24 @@ func (f *fn) checkInduction(init ast.Stmt, loop *ast.ForStmt, body *ast.BlockStm
 	if !ok || inc.Tok != token.INC || variable(inc.X) != index {
 		return
 	}
-	var reads []*ast.IndexExpr
+	// In the loop body 0 <= i < len(base), so i+1 cannot overflow and
+	// is also a legal slice endpoint. Rank the endpoints in increasing
+	// order to reject inverted ranges even when both fit separately.
+	endpoint := func(e ast.Expr, omitted int) int {
+		if e == nil {
+			return omitted
+		}
+		if variable(e) == index {
+			return 1
+		}
+		if add, ok := ast.Unparen(e).(*ast.BinaryExpr); ok && add.Op == token.ADD && variable(add.X) == index {
+			if n := f.info.Types[add.Y].Value; n != nil && constant.Compare(n, token.EQL, constant.MakeInt64(1)) {
+				return 2
+			}
+		}
+		return -1
+	}
+	var reads []ast.Expr
 	var early map[*ast.IncDecStmt]bool
 	valid := true
 	ast.Inspect(loop.Body, func(node ast.Node) bool {
@@ -142,6 +159,13 @@ func (f *fn) checkInduction(init ast.Stmt, loop *ast.ForStmt, body *ast.BlockStm
 		case *ast.IncDecStmt:
 			if x != inc && !early[x] && variable(x.X) == index {
 				valid = false
+			}
+		case *ast.SliceExpr:
+			if !x.Slice3 && variable(x.X) == v {
+				low, high := endpoint(x.Low, 0), endpoint(x.High, 3)
+				if low >= 0 && low <= high {
+					reads = append(reads, x)
+				}
 			}
 		case *ast.IndexExpr:
 			if variable(x.X) == v && variable(x.Index) == index {

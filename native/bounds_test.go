@@ -46,6 +46,10 @@ func scan(s string, b []byte) {
 	var i int64
 	for i < int64(len(s)) { if s[i] == 0 { i++; continue }; _ = s[i]; i++ }
 	for j := 0; j < len(b); j++ { b[j] = b[j]; _ = s[j] }
+	for h := 0; h < len(s); h++ {
+		_, _, _, _ = s[:h], s[h+1:], s[h:h+1], s[:h+1]
+		_, _, _, _ = s[h+1:h], s[:h+2], b[h:], b[:h:h+1]
+	}
 	for k := 0; k < len(s); k++ { k++; _ = s[k] }
 	for m := 0; m < len(s); m++ { _, p := 0, &m; *p = 4; _ = s[m] }
 	for n := -1; n < len(s); n++ { _ = s[n] }
@@ -61,8 +65,14 @@ func scan(s string, b []byte) {
 	body := file.Decls[0].(*ast.FuncDecl).Body
 	f := &fn{info: info, mutable: map[*types.Var]bool{}}
 	f.loopBounds(body, body)
-	var count int
+	var count, slices int
 	ast.Inspect(body, func(node ast.Node) bool {
+		if x, ok := node.(*ast.SliceExpr); ok {
+			if f.loopSafe[x] != (slices < 4) {
+				t.Errorf("unexpected proof for %s at %v", types.ExprString(x), files.Position(x.Pos()))
+			}
+			slices++
+		}
 		if x, ok := node.(*ast.IndexExpr); ok {
 			want := count < 4
 			if f.safeIndex(x) != want {
@@ -72,6 +82,9 @@ func scan(s string, b []byte) {
 		}
 		return true
 	})
+	if slices != 8 {
+		t.Fatalf("checked %d slices", slices)
+	}
 	if count != 9 {
 		t.Fatalf("checked %d sites", count)
 	}

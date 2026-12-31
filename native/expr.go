@@ -859,11 +859,16 @@ func (f *fn) slice(e *ast.SliceExpr) string {
 	bound(e.Low, &low)
 	bound(e.High, &high)
 	bound(e.Max, &limit)
-	f.traceAt(e.Lbrack)
+	proven := !f.again && f.loopSafe[e]
+	if !proven || f.g.faults {
+		f.traceAt(e.Lbrack)
+	}
 	if isString(t) {
 		size := base + ".n"
 		high = orLength(e.High, high, size)
-		f.sliceBounds(low, high, size, size, f.sliceFlags(e, true))
+		if !proven {
+			f.sliceBounds(low, high, size, size, f.sliceFlags(e, true))
+		}
 		data := base + ".p"
 		if e.Low != nil {
 			data = fmt.Sprintf("(%s == %s ? %s : %s + %s)", low, high, data, data, low)
@@ -878,7 +883,9 @@ func (f *fn) slice(e *ast.SliceExpr) string {
 		size, items = length, base+"->v"
 	}
 	high, limit = orLength(e.High, high, length), orLength(e.Max, limit, size)
-	f.sliceBounds(low, high, limit, size, f.sliceFlags(e, isArray))
+	if !proven {
+		f.sliceBounds(low, high, limit, size, f.sliceFlags(e, isArray))
+	}
 	if !zeroSize(under(result).(*types.Slice).Elem()) {
 		items += fmt.Sprintf(" + (%s == %s ? 0 : %s)", limit, low, low)
 	}
