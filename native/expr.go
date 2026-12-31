@@ -754,6 +754,21 @@ func (f *fn) hold2(at int, value *string, t types.Type) {
 	*value = list[0]
 }
 
+// A valid size is nonnegative. Comparing the bounds as unsigned integers
+// therefore rejects negative indices as well as indices past the end.
+// The operands are already evaluated, including any side effects.
+func (f *fn) sliceBounds(low, high, limit, size string, flags int) {
+	var checks []string
+	for _, pair := range [][2]string{{limit, size}, {high, limit}, {low, high}} {
+		if pair[0] != pair[1] && pair[0] != "0" {
+			checks = append(checks, fmt.Sprintf("(uint64_t)%s > (uint64_t)%s", pair[0], pair[1]))
+		}
+	}
+	if len(checks) > 0 {
+		f.line("if (%s) go_slice_failed(%s, %s, %s, %s, %d);", strings.Join(checks, " || "), low, high, limit, size, flags)
+	}
+}
+
 func (f *fn) slice(e *ast.SliceExpr) string {
 	t := f.t(e.X)
 	low, high, limit := "0", "-1", "-1"
@@ -778,7 +793,14 @@ func (f *fn) slice(e *ast.SliceExpr) string {
 	bound(e.Max, &limit)
 	f.traceAt(e.Lbrack)
 	if isString(t) {
-		return f.tmp(t, fmt.Sprintf("go_slice_text(%s, %s, %s, %d)", base, low, orLength(e.High, high, base+".n"), f.sliceFlags(e, true)))
+		size := base + ".n"
+		high = orLength(e.High, high, size)
+		f.sliceBounds(low, high, size, size, f.sliceFlags(e, true))
+		data := base + ".p"
+		if e.Low != nil {
+			data = fmt.Sprintf("(%s == %s ? %s : %s + %s)", low, high, data, data, low)
+		}
+		return f.tmp(t, fmt.Sprintf("(GoString){%s, %s - %s}", data, high, low))
 	}
 	result := f.t(e)
 	c := f.g.c(result)
@@ -788,7 +810,7 @@ func (f *fn) slice(e *ast.SliceExpr) string {
 		size, items = length, base+"->v"
 	}
 	high, limit = orLength(e.High, high, length), orLength(e.Max, limit, size)
-	f.line("GO_SLICE(%s, %s, %s, %s, %d);", low, high, limit, size, f.sliceFlags(e, isArray))
+	f.sliceBounds(low, high, limit, size, f.sliceFlags(e, isArray))
 	if !zeroSize(under(result).(*types.Slice).Elem()) {
 		items += fmt.Sprintf(" + (%s == %s ? 0 : %s)", limit, low, low)
 	}

@@ -127,11 +127,6 @@ enum {
     if ((uint64_t)(i) >= (uint64_t)(n))                                                \
       go_index((int64_t)(i), (n), (is_unsigned));                                      \
   } while (0)
-#define GO_SLICE(low, high, limit, size, flags)                                        \
-  do {                                                                                 \
-    if ((low) < 0 || (high) < (low) || (limit) < (high) || (limit) > (size))           \
-      go_slice_failed((low), (high), (limit), (size), (flags));                        \
-  } while (0)
 #define GO_METHOD(v, cache, name)                                                      \
   ((v).t && (cache).t == (v).t ? (cache).code : go_method(&(cache), (v).t, (name)))
 
@@ -563,13 +558,6 @@ static GoString go_concat_many(const GoString *parts, int count) {
     offset += parts[i].n;
   }
   return (GoString){p, size};
-}
-
-static GoString go_slice_text(GoString s, int64_t low, int64_t high, int flags) {
-  if (low < 0 || high < low || high > s.n) {
-    go_slice_failed(low, high, s.n, s.n, flags);
-  }
-  return (GoString){s.p + (low == high ? 0 : low), high - low};
 }
 
 static int32_t go_decode(GoString s, int64_t at, int64_t *width) {
