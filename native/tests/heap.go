@@ -95,7 +95,37 @@ func checkPages() {
 	}
 }
 
+// Cross several runs of tiny blocks, retaining interior pointers while
+// the collector reclaims and reuses the intervening blocks.
+func checkTiny() {
+	var tails []*byte
+	for round := range 3 {
+		for i := range 16000 {
+			b := make([]byte, 1+i%7)
+			for _, v := range b {
+				if v != 0 {
+					panic("uncleared tiny allocation")
+				}
+			}
+			if i%11 == 0 {
+				last := &b[len(b)-1]
+				*last = byte(len(tails)%255 + 1)
+				tails = append(tails, last)
+			} else {
+				b[0] = byte(round + 1)
+			}
+		}
+		runtime.GC()
+		for i, last := range tails {
+			if *last != byte(i%255+1) {
+				panic("lost tiny allocation")
+			}
+		}
+	}
+}
+
 func main() {
+	checkTiny()
 	checkPages()
 	long := grow(14)
 	for round := range 30 {

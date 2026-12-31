@@ -495,7 +495,14 @@ static inline uint32_t go_take_offset(int64_t size, bool plain) {
       go_tiny.next = offset + bytes;
       return offset;
     }
-    offset = go_refill(size, true);
+    /* A swept run already owns its blocks and accounts for their bytes. */
+    GoRun *run = &go_runs[true][GO_TINY];
+    offset = run->next;
+    if (offset < run->end) {
+      run->next = offset + 16;
+    } else {
+      offset = go_refill(size, true);
+    }
     go_tiny = (GoRun){offset + bytes, offset + 16};
   } else {
     offset = go_block(size, plain);
