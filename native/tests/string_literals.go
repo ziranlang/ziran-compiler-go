@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"strings"
+	"unsafe"
 )
 
 type name string
@@ -27,6 +28,10 @@ func fields(s string) pair {
 func main() {
 	const block = "0123456789abcdef"
 	const full = block + special + special + block + block
+	for _, src := range []string{"", "a", special, full, strings.Repeat(full, 100)} {
+		a, b := strings.Clone(src), strings.Clone(src)
+		fmt.Println(a == src, b == src, len(src) > 0 && unsafe.StringData(a) == unsafe.StringData(src), len(src) > 0 && unsafe.StringData(a) == unsafe.StringData(b))
+	}
 	for _, input := range []string{full[:63], full, full + "!", "!" + full} {
 		for i := -1; i < len(input); i++ {
 			b := []byte(input)

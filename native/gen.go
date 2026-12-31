@@ -704,6 +704,18 @@ func (g *gen) emit(made *instance) {
 		if ok && types.Identical(table.Type(), types.NewArray(types.Typ[types.Uint8], 128)) {
 			f.quoteEscape = table
 		}
+	case "internal/stringslite.Clone":
+		// Clone owns its result. Copy directly into fresh storage without
+		// constructing a temporary slice and converting it through unsafe.
+		if sig.Recv() == nil && sig.Params().Len() == 1 && sig.Results().Len() == 1 &&
+			sig.Params().At(0).Type() == types.Typ[types.String] && sig.Results().At(0).Type() == types.Typ[types.String] {
+			f.line("if (%sp0.n > 0) {", f.unprofiled())
+			f.line("uint8_t *data = go_new_plain(p0.n);")
+			f.line("go_copy(data, p0.p, p0.n);")
+			f.traceEnd()
+			f.line("return (GoString){data, p0.n};")
+			f.line("}")
+		}
 	case "time.Date":
 		f.utcDate(made.fn)
 	case "time.initLocal":
