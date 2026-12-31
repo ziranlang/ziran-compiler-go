@@ -6,6 +6,12 @@ import (
 )
 
 func main() {
+	stamp := time.Unix(1, 999999999).In(time.FixedZone("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", 3600))
+	var outputs []string
+	for _, layout := range []string{"", "MST MST MST", "15:04 MST", "2006-01-02", "January January January January January January January", time.RFC3339Nano} {
+		outputs = append(outputs, stamp.Format(layout))
+	}
+	fmt.Println(outputs)
 	for _, date := range [][7]int{
 		{0, 1, 1}, {1970, 1, 1}, {2000, 2, 29}, {1900, 2, 29}, {9999, 12, 31, 23, 59, 59, 999999999},
 		{-1, 1, 1}, {10000, 1, 1}, {2026, 13, 0}, {2026, 1, 1, 24, -1, 60, 1000000000},

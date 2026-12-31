@@ -49,6 +49,35 @@ func (f *fn) utcDate(obj *types.Func) {
 	f.line("}")
 }
 
+// Time.Format's short-layout buffer only escapes to AppendFormat, which
+// writes into it or grows the slice. Keep it in the caller's frame and
+// copy just the resulting bytes into the immutable string before returning.
+func (f *fn) formatTime(obj *types.Func) {
+	sig := obj.Signature()
+	if sig.Recv() == nil || !types.Identical(sig.Recv().Type(), obj.Pkg().Scope().Lookup("Time").Type()) ||
+		sig.Params().Len() != 1 || sig.Params().At(0).Type() != types.Typ[types.String] ||
+		sig.Results().Len() != 1 || sig.Results().At(0).Type() != types.Typ[types.String] {
+		return
+	}
+	method, _, _ := types.LookupFieldOrMethod(sig.Recv().Type(), false, obj.Pkg(), "AppendFormat")
+	appendFormat, ok := method.(*types.Func)
+	if !ok {
+		return
+	}
+	params := appendFormat.Signature().Params()
+	if params.Len() != 2 || !types.Identical(params.At(0).Type(), types.NewSlice(types.Typ[types.Byte])) || params.At(1).Type() != types.Typ[types.String] {
+		return
+	}
+	buf := f.g.c(params.At(0).Type())
+	f.line("if (%sp0.n < 54) {", f.unprofiled())
+	f.line("uint8_t storage[64] = {0};")
+	f.line("%s formatted = %s(p_recv, (%s){storage, 0, 64}, p0);", buf, f.g.function(appendFormat, nil), buf)
+	f.line("GoString text = go_text_of_bytes((GoBytes){formatted.p, formatted.n, formatted.c});")
+	f.traceEnd()
+	f.line("return text;")
+	f.line("}")
+}
+
 // The common fixed-width fields fit in the caller's formatting buffer.
 // Keep the original append sequence for growth, signs and wider values.
 func (f *fn) appendTimeDigits(sig *types.Signature) {

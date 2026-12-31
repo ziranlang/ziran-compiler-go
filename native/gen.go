@@ -708,6 +708,8 @@ func (g *gen) emit(made *instance) {
 		f.utcDate(made.fn)
 	case "time.initLocal":
 		f.localTimezone(made.fn)
+	case "time.Format":
+		f.formatTime(made.fn)
 	case "time.appendFormat":
 		f.appendTimePrefix(made.fn)
 	case "time.nextStdChunk":
