@@ -2924,11 +2924,24 @@ static zx_value go_fibers;
 static int32_t *go_spare_slots;
 static int32_t go_slots, go_spare_count, go_spare_room;
 
+/* Keep at most one numbered worker suspended between jobs. The array slot
+ * roots the fiber, never the previous goroutine. Only park after go_body has
+ * unwound its frames, including any Goexit or panic recovery. */
+static uint32_t go_idle_fiber;
+static int32_t go_idle_slot;
+
 static zx_value go_entry(zx_value input) {
   (void)input;
   go_current->fiber = __c_fiber();
-  go_body(go_current);
-  return zxv_undefined();
+  for (;;) {
+    go_body(go_current);
+    if (!go_current->fiber || !go_current->slot || go_idle_fiber) {
+      return zxv_undefined();
+    }
+    go_idle_fiber = go_current->fiber;
+    go_idle_slot = go_current->slot;
+    __c_fiber_yield();
+  }
 }
 
 static void go_yield_value(void) {
@@ -2944,6 +2957,12 @@ static void go_yield(void) {
 }
 
 static void go_begin(GoRoutine *g) {
+  if (go_idle_fiber) {
+    g->fiber = go_idle_fiber;
+    g->slot = go_idle_slot;
+    go_idle_fiber = 0;
+    return;
+  }
   if (!go_slots) {
     go_fibers = zxv_array();
   }
@@ -2952,7 +2971,7 @@ static void go_begin(GoRoutine *g) {
           zxv_fiber_new(zxv_callback(go_entry)));
 }
 
-/* Lets go of the fiber of a goroutine that has ended. */
+/* Release a fiber that returned to the scheduler. */
 static void go_end(GoRoutine *g) {
   if (go_spare_count == go_spare_room) {
     int32_t room = go_spare_room ? go_spare_room * 2 : 16;
@@ -2972,10 +2991,12 @@ static void go_end(GoRoutine *g) {
 static void go_resume_value(GoRoutine *g) {
   zx_value key = zxv_number((double)g->slot);
   zx_value pair = zxv_fiber_resume(zxv_get(go_fibers, key), zxv_undefined());
-  if ((int)zxv_as_number(zxv_get(pair, zxv_number(0))) == 2) {
+  int outcome = (int)zxv_as_number(zxv_get(pair, zxv_number(0)));
+  if (outcome == 2) {
     zxv_throw(zxv_get(pair, zxv_number(1)));
   }
-  if (g->done) {
+  /* A completed Go call may have yielded its fiber for reuse. */
+  if (outcome == 1) {
     go_end(g);
   }
 }
