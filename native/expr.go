@@ -1003,6 +1003,10 @@ func directHeader(value string) bool {
 	return true
 }
 
+// Bound constant comparison expansion to one cache line of literal data.
+// This includes common timestamp layouts and protocol header names.
+const literalCompareLimit = 64
+
 // Compare short string constants without constructing a second header or
 // dispatching on the width at run time. Evaluate the other operand once,
 // and check its length before touching any of its bytes.
@@ -1012,7 +1016,7 @@ func (f *fn) literalEqual(value string, literal ast.Expr) string {
 		return ""
 	}
 	s := constant.StringVal(v)
-	if len(s) > 16 {
+	if len(s) > literalCompareLimit {
 		return ""
 	}
 	if len(s) == 0 {

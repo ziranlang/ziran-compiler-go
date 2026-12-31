@@ -69,7 +69,7 @@ func (f *fn) inlineAffix(e *ast.CallExpr, obj *types.Func, name string, args []s
 		return ""
 	}
 	s := constant.StringVal(v)
-	if len(s) == 0 || len(s) > 16 {
+	if len(s) == 0 || len(s) > literalCompareLimit {
 		return ""
 	}
 	x := args[0]

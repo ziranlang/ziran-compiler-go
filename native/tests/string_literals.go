@@ -25,6 +25,18 @@ func fields(s string) pair {
 }
 
 func main() {
+	const block = "0123456789abcdef"
+	const full = block + special + special + block + block
+	for _, input := range []string{full[:63], full, full + "!", "!" + full} {
+		for i := -1; i < len(input); i++ {
+			b := []byte(input)
+			if i >= 0 {
+				b[i] ^= 1
+			}
+			v := string(b)
+			fmt.Println(read(v) == full, full+"!" != read(v), strings.HasPrefix(read(v), full), strings.HasSuffix(read(v), full), strings.HasPrefix(read(v), full+"!"))
+		}
+	}
 	for _, text := range []string{"", "\x00", "\xff", "aa", "aaa", special, "0123456789abcdef", "0123456789abcdefg"} {
 		for i := -1; i < len(text); i++ {
 			b := []byte(text)
