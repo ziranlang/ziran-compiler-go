@@ -303,7 +303,9 @@ func generate(p *program, main *pkg, header string, sources *sourceMap, callback
 		header = "#define GO_HAS_TRACEBACK 1\n" + header
 	}
 	if cpu {
-		header = "#define GO_HAS_CPU 1\n" + header
+		header = "#define GO_HAS_CPU 1\n#define GO_CPU_ACTIVE (go_cpu.period != 0)\n" + header
+	} else if sources != nil {
+		header = "#define GO_CPU_ACTIVE 0\n" + header
 	}
 	if contention {
 		header = "#define GO_HAS_CONTENTION 1\n" + header

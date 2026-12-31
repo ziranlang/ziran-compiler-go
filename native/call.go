@@ -115,6 +115,11 @@ func (f *fn) callWith(e *ast.CallExpr, keep keeper, inner *fn) string {
 		}
 		local := inner == f && sig.Variadic() && !e.Ellipsis.IsValid() && f.g.leaks(object, sig.Params().Len()-1) == stays
 		args := f.args(e, sig, keep, local, object)
+		if inner == f {
+			if result := f.inlineScalar(object, name, args); result != "" {
+				return result
+			}
+		}
 		if f.g.callbacks && inner == f {
 			name = f.transfer(e, object, name, sig, args)
 		}
