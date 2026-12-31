@@ -58,7 +58,27 @@ func substring(s string, lo, hi int, i int64) {
 	}()))
 }
 
+func interval(s string, i int, enabled bool) {
+	defer func() {
+		if v := recover(); v != nil {
+			fmt.Println(v)
+		}
+	}()
+	fmt.Println(enabled && i >= 0 && s[i] >= 128 && s[i] <= 191)
+	if !enabled || i < 0 {
+		return
+	}
+	b := []byte(s)
+	calls = 0
+	fmt.Println(b[i] >= 128 && b[i] <= 191, s[i] >= 128 && s[0] <= 191,
+		s[i] >= 128 && b[i] <= 191, s[offset(int64(i))] >= 128 && s[offset(int64(i))] <= 191, calls)
+}
+
 func main() {
+	for i := -1; i <= 6; i++ {
+		interval("\xff\x7f\x80\xbf\xc0", i, false)
+		interval("\xff\x7f\x80\xbf\xc0", i, true)
+	}
 	const s = "_09az\x00\x80\xff"
 	for i := -1; i <= len(s); i++ {
 		check(s, int64(i))
