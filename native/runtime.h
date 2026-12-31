@@ -161,15 +161,11 @@ static inline void *go_storage(uint32_t offset) {
   return go_heap_pointer(base + offset);
 }
 
-/* SIZE cleared bytes that may come to hold pointers. */
-static inline void *go_new(int64_t size) {
-  return go_storage(size ? go_take_offset(size, false) : 0);
-}
-
-/* SIZE cleared bytes that never do. */
-static inline void *go_new_plain(int64_t size) {
-  return go_storage(size ? go_take_offset(size, true) : 0);
-}
+/* Keep the allocation in one call on ZX. Evaluate size once, including for
+ * empty objects, whose zero offset go_storage maps to go_zerobase. Only
+ * pointer-free storage may share a tiny block. */
+#define go_new(size) go_storage(go_take_offset((size), false))
+#define go_new_plain(size) go_storage(go_take_offset((size), true))
 
 static inline void go_move(void *to, const void *from, int64_t n) {
   if (n > 0) {

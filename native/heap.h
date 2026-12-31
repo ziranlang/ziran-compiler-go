@@ -470,24 +470,14 @@ static uint32_t go_refill(int64_t size, bool plain) {
 
 /* Keep the offset until the caller consumes it. Spilled host addresses in
  * the allocator's retired stack frames can otherwise look like live roots. */
-static inline uint32_t go_block(int64_t size, bool plain) {
-  if ((uint64_t)size - 1 < GO_SMALL) {
-    uint32_t class = (uint32_t)(size + 7) >> 3;
-    GoRun *run = &go_runs[plain][class];
-    uint32_t at = run->next, next = at + class * 8;
-    if (next <= run->end) {
-      run->next = next;
-      return at;
-    }
-  }
-  return go_refill(size, plain);
-}
-
-/* Pack tiny pointer-free allocations on their natural alignment. Interior
- * pointers retain the whole block, and profiling counts it exactly once.
- * Drop any unused tail at collection, before a span can be reclaimed. */
 static inline uint32_t go_take_offset(int64_t size, bool plain) {
+  if (size == 0) {
+    return 0;
+  }
   uint32_t offset;
+  /* Pack tiny pointer-free allocations on their natural alignment. Interior
+   * pointers retain the whole block, and profiling counts it exactly once.
+   * Drop any unused tail at collection, before a span can be reclaimed. */
   if (plain && (uint64_t)size - 1 < 7) {
     uint32_t bytes = (uint32_t)size, mask = (bytes & -bytes) - 1;
     offset = (go_tiny.next + mask) & ~mask;
@@ -504,8 +494,18 @@ static inline uint32_t go_take_offset(int64_t size, bool plain) {
       offset = go_refill(size, true);
     }
     go_tiny = (GoRun){offset + bytes, offset + 16};
+  } else if ((uint64_t)size - 1 < GO_SMALL) {
+    uint32_t class = (uint32_t)(size + 7) >> 3;
+    GoRun *run = &go_runs[plain][class];
+    offset = run->next;
+    uint32_t next = offset + class * 8;
+    if (next <= run->end) {
+      run->next = next;
+    } else {
+      offset = go_refill(size, plain);
+    }
   } else {
-    offset = go_block(size, plain);
+    offset = go_refill(size, plain);
   }
 #ifdef GO_HAS_PROFILE
   /* Test the sampling interval here so ordinary allocations need neither

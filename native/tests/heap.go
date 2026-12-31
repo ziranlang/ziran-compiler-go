@@ -124,7 +124,38 @@ func checkTiny() {
 	}
 }
 
+// Exercise both sides of the tiny and small cutoffs. Retain a pointer in
+// the last word of each scanned block and a byte in each plain block.
+func checkAllocationClasses() {
+	var scanned [][]*byte
+	for range 512 {
+		for _, n := range []int{0, 7, 8, 9, 511, 512, 513, 1024, 1025} {
+			b := make([]byte, n)
+			refs := make([]*byte, (n+7)/8)
+			if b == nil || refs == nil {
+				panic("nil allocation")
+			}
+			if n == 0 {
+				continue
+			}
+			if b[n-1] != 0 || refs[len(refs)-1] != nil {
+				panic("uncleared block")
+			}
+			b[n-1] = byte(len(scanned)%255 + 1)
+			refs[len(refs)-1] = &b[n-1]
+			scanned = append(scanned, refs)
+		}
+	}
+	runtime.GC()
+	for i, refs := range scanned {
+		if *refs[len(refs)-1] != byte(i%255+1) {
+			panic("overlapping allocation classes")
+		}
+	}
+}
+
 func main() {
+	checkAllocationClasses()
 	checkTiny()
 	checkPages()
 	long := grow(14)
