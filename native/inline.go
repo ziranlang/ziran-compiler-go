@@ -168,7 +168,8 @@ func (f *fn) inlineByteGuard(info *types.Info, sig *types.Signature, body *ast.B
 		}
 	}
 	s, i := args[0], args[1]
-	leaf.names[info.Defs[id]] = s + ".p[" + i + "]"
+	octet := f.next("octet")
+	leaf.names[info.Defs[id]] = octet
 	test, result := leaf.expr(guard.Cond), leaf.expr(last)
 	if cond != nil {
 		result = fmt.Sprintf("(%s ? %s : %s)", leaf.expr(cond), leaf.expr(yes), result)
@@ -176,7 +177,11 @@ func (f *fn) inlineByteGuard(info *types.Info, sig *types.Signature, body *ast.B
 	if len(leaf.out) != 0 {
 		return ""
 	}
-	return fmt.Sprintf("(%s(uint64_t)%s < (uint64_t)%s.n && (%s) ? %s : %s(%s, %s))", f.unprofiled(), i, s, test, result, name, s, i)
+	// Sequence the load after the bounds check and before the whole guard.
+	// Its first use may be inside a short-circuited operand.
+	f.line("uint8_t %s;", octet)
+	load := fmt.Sprintf("%s = %s.p[%s]", octet, s, i)
+	return fmt.Sprintf("(%s(uint64_t)%s < (uint64_t)%s.n && (%s, %s) ? %s : %s(%s, %s))", f.unprofiled(), i, s, load, test, result, name, s, i)
 }
 
 func (f *fn) scalarReturn(list []ast.Stmt, budget *int) ast.Expr {

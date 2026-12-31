@@ -34,10 +34,18 @@ func lower(s string, i uint8) bool {
 	return false
 }
 
+func mixed(s string, i int64) byte {
+	b := s[i]
+	if (b >= '0' && b <= '9') || b == '_' {
+		return b + 1
+	}
+	return b
+}
+
 func check(s string, i int64) {
 	calls = 0
 	defer func() { fmt.Println(recover() != nil, calls, slow) }()
-	fmt.Println(classify(text(s), offset(i)), lower(s, uint8(i)))
+	fmt.Println(classify(text(s), offset(i)), lower(s, uint8(i)), mixed(s, i))
 }
 
 func main() {
