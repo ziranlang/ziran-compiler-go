@@ -1,11 +1,61 @@
 package main
 
 import (
+	"fmt"
 	"go/ast"
+	"go/constant"
 	"go/token"
 	"go/types"
 	"strings"
 )
+
+// A rotate has no exceptional count, even at MinInt. Mask both shifts
+// before shifting and widen small unsigned words to avoid signed promotion.
+func rotateWidth(obj *types.Func) int {
+	if obj == nil || obj.Pkg() == nil || obj.Pkg().Path() != "math/bits" {
+		return 0
+	}
+	switch obj.Name() {
+	case "RotateLeft8":
+		return 8
+	case "RotateLeft16":
+		return 16
+	case "RotateLeft32":
+		return 32
+	case "RotateLeft64", "RotateLeft":
+		return 64
+	}
+	return 0
+}
+
+func rotate(width int, x, k string) string {
+	return fmt.Sprintf("((uint%[1]d_t)(((uint64_t)%[2]s << ((uint64_t)%[3]s & %[4]du)) | ((uint64_t)%[2]s >> ((0ull - (uint64_t)%[3]s) & %[4]du))))", width, x, k, width-1)
+}
+
+// Recognize a fixed-distance wrapper only when it forwards its sole
+// argument unchanged and names the standard library function directly.
+func (f *fn) fixedRotate(expr ast.Expr, param *types.Var) (int, string) {
+	call, ok := ast.Unparen(expr).(*ast.CallExpr)
+	if !ok || len(call.Args) != 2 {
+		return 0, ""
+	}
+	sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
+	if !ok || f.info.Selections[sel] != nil {
+		return 0, ""
+	}
+	target, _ := f.info.Uses[sel.Sel].(*types.Func)
+	width := rotateWidth(target)
+	id, ok := ast.Unparen(call.Args[0]).(*ast.Ident)
+	count := f.info.Types[call.Args[1]].Value
+	if width == 0 || !ok || f.info.Uses[id] != param || count == nil {
+		return 0, ""
+	}
+	k, ok := constant.Int64Val(constant.ToInt(count))
+	if !ok {
+		return 0, ""
+	}
+	return width, fmt.Sprint(k & int64(width-1))
+}
 
 // inlineScalar expands short integer and boolean expressions that cannot
 // panic, allocate, call another function or observe any other stack frame.
@@ -13,7 +63,7 @@ import (
 func (f *fn) inlineScalar(obj *types.Func, name string, args []string) string {
 	sig := obj.Signature()
 	decl := f.g.declared[obj]
-	if decl == nil || decl.Body == nil || len(decl.Body.List) != 1 || builtIn[qualified(obj)] {
+	if decl == nil || decl.Body == nil || builtIn[qualified(obj)] {
 		return ""
 	}
 	if sig.Recv() != nil || sig.TypeParams().Len() != 0 || sig.Results().Len() != 1 ||
@@ -26,6 +76,15 @@ func (f *fn) inlineScalar(obj *types.Func, name string, args []string) string {
 				return ""
 			}
 		}
+	}
+	if width := rotateWidth(obj); width != 0 && len(args) == 2 {
+		for i, arg := range args {
+			args[i] = f.tmp(sig.Params().At(i).Type(), arg)
+		}
+		return f.profiledScalar(name, args, rotate(width, args[0], args[1]))
+	}
+	if len(decl.Body.List) != 1 {
+		return ""
 	}
 	ret, ok := decl.Body.List[0].(*ast.ReturnStmt)
 	if !ok || len(ret.Results) != 1 {
@@ -40,6 +99,13 @@ func (f *fn) inlineScalar(obj *types.Func, name string, args []string) string {
 		leaf.names[param] = param.Name()
 	}
 	expr := ret.Results[0]
+	if len(args) == 1 && types.Identical(sig.Results().At(0).Type(), sig.Params().At(0).Type()) {
+		param := sig.Params().At(0)
+		if width, k := leaf.fixedRotate(expr, param); width != 0 {
+			args[0] = f.tmp(param.Type(), args[0])
+			return f.profiledScalar(name, args, rotate(width, args[0], k))
+		}
+	}
 	budget := 12
 	if !leaf.scalarExpr(expr, &budget) || basicInfo(sig.Results().At(0).Type())&(types.IsInteger|types.IsBoolean) == 0 {
 		return ""
@@ -55,6 +121,10 @@ func (f *fn) inlineScalar(obj *types.Func, name string, args []string) string {
 	if len(leaf.out) != 0 {
 		return ""
 	}
+	return f.profiledScalar(name, args, result)
+}
+
+func (f *fn) profiledScalar(name string, args []string, result string) string {
 	if f.g.sources == nil {
 		return result
 	}
