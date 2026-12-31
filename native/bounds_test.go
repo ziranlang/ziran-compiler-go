@@ -181,3 +181,50 @@ func scan(s string, b []byte, flag bool) {
 		t.Fatal("mutable header")
 	}
 }
+
+func TestSeparateIndexGuards(t *testing.T) {
+	files := token.NewFileSet()
+	file, err := parser.ParseFile(files, "guard.go", `package p
+func read(s,other string,i,j int32){
+ if i<0{return}; if i>=int32(int64(len(s))){j=0;return}; _,_,_,_=s[i],s[j],other[i],s[i+1]
+ if j<0{return}; if i>=int32(len(s)){return}; _=s[i]
+ if i<0{return}; if i>=int32(uint16(int8(len(s)))){return}; _=s[i]
+ if i<0{return}; if i>=int32(float32(len(s))){return}; _=s[i]
+ if i<0{return}; if i>=int32(len(s)){j=0}; _=s[i]
+ if i<0{return}; if i>=int32(len(s)){return}; _=func()byte{return s[i]}
+ len:=func(string)int32{return 100};if i<0{return};if i>=len(s){return};_=s[i]
+}`, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Uses: map[*ast.Ident]types.Object{}}
+	if _, err := new(types.Config).Check("p", files, []*ast.File{file}, info); err != nil {
+		t.Fatal(err)
+	}
+	body := file.Decls[0].(*ast.FuncDecl).Body
+	f := &fn{info: info, mutable: map[*types.Var]bool{}}
+	f.loopBounds(body, body)
+	var reads []*ast.IndexExpr
+	ast.Inspect(body, func(n ast.Node) bool {
+		if x, ok := n.(*ast.IndexExpr); ok {
+			reads = append(reads, x)
+		}
+		return true
+	})
+	if len(reads) != 10 {
+		t.Fatal(len(reads))
+	}
+	for i, x := range reads {
+		if f.safeIndex(x) != (i == 0) {
+			t.Errorf("wrong proof at %v", files.Position(x.Pos()))
+		}
+	}
+	for _, v := range []ast.Expr{reads[0].X, reads[0].Index} {
+		f.loopSafe = nil
+		f.mutable = map[*types.Var]bool{info.Uses[v.(*ast.Ident)].(*types.Var): true}
+		f.loopBounds(body, body)
+		if f.safeIndex(reads[0]) {
+			t.Error("mutable operand")
+		}
+	}
+}

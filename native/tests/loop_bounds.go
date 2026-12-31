@@ -112,6 +112,10 @@ func reorder(s string) split {
 }
 
 func main() {
+	for _, offset := range []int32{-1, 0, 2, 3} {
+		fmt.Println(readAt("abc", offset))
+	}
+	check(wrappedLength)
 	check(bypass)
 	for _, v := range []string{"", "v", "v0", "v1", "v9", "v12345"} {
 		fmt.Println(guarded(v))
@@ -143,4 +147,26 @@ func bypass(s string) {
 	}
 read:
 	fmt.Println(s[3])
+}
+
+func readAt(s string, i int32) byte {
+	if i < 0 {
+		return 0
+	}
+	if i >= int32(int64(len(s))) {
+		return 0
+	}
+	return s[i]
+}
+
+func wrappedLength(_ string) {
+	s := string(make([]byte, 128))
+	i := int32(200)
+	if i < 0 {
+		return
+	}
+	if i >= int32(uint16(int8(len(s)))) {
+		return
+	}
+	fmt.Println(s[i])
 }

@@ -13,6 +13,9 @@ func (f *fn) loopBounds(block, body *ast.BlockStmt) {
 	for i, stmt := range block.List {
 		if guard, ok := stmt.(*ast.IfStmt); ok && i+1 < len(block.List) && f.mutable != nil {
 			f.afterLengthGuard(guard, block.List[i+1], body)
+			if i > 0 {
+				f.afterIndexGuards(block.List[i-1], guard, block.List[i+1], body)
+			}
 		}
 		loop, ok := stmt.(*ast.ForStmt)
 		if !ok || loop.Cond == nil || f.mutable == nil {
@@ -26,19 +29,103 @@ func (f *fn) loopBounds(block, body *ast.BlockStmt) {
 	}
 }
 
-func (f *fn) stableHeader(base *ast.Ident, body *ast.BlockStmt) *types.Var {
+func (f *fn) stableLocal(base *ast.Ident, body *ast.BlockStmt) *types.Var {
 	v, ok := f.info.Uses[base].(*types.Var)
 	if !ok || f.mutable[v] || f.boxed[v] || v.Pkg() == nil || v.Parent() == v.Pkg().Scope() {
 		return nil
 	}
-	// A captured header can be reassigned by its enclosing function.
+	// A captured value can be reassigned by its enclosing function.
 	if v.Pos() < body.Pos() && (v.Parent() == nil || v.Parent().End() != body.End()) {
+		return nil
+	}
+	return v
+}
+
+func (f *fn) stableHeader(base *ast.Ident, body *ast.BlockStmt) *types.Var {
+	v := f.stableLocal(base, body)
+	if v == nil {
 		return nil
 	}
 	if _, slice := under(f.t(base)).(*types.Slice); !slice && !isString(f.t(base)) {
 		return nil
 	}
 	return v
+}
+
+// A decoder often rejects negative offsets and past-end offsets separately.
+// Signed narrowing of len is conservative here: a nonnegative converted
+// length cannot exceed the real length. Floating-point rounding can.
+func (f *fn) afterIndexGuards(prev ast.Stmt, guard *ast.IfStmt, next ast.Stmt, body *ast.BlockStmt) {
+	first, ok := prev.(*ast.IfStmt)
+	if !ok {
+		return
+	}
+	rejects := func(g *ast.IfStmt, op token.Token) (*ast.Ident, ast.Expr) {
+		if g.Init != nil || g.Else != nil || len(g.Body.List) == 0 {
+			return nil, nil
+		}
+		if _, ok := g.Body.List[len(g.Body.List)-1].(*ast.ReturnStmt); !ok {
+			return nil, nil
+		}
+		test, ok := ast.Unparen(g.Cond).(*ast.BinaryExpr)
+		if !ok || test.Op != op {
+			return nil, nil
+		}
+		id, _ := ast.Unparen(test.X).(*ast.Ident)
+		return id, test.Y
+	}
+	lower, zero := rejects(first, token.LSS)
+	upper, limit := rejects(guard, token.GEQ)
+	if lower == nil || upper == nil || f.info.Uses[lower] != f.info.Uses[upper] {
+		return
+	}
+	index := f.stableLocal(lower, body)
+	if index == nil || basicInfo(f.t(lower))&types.IsInteger == 0 {
+		return
+	}
+	if v := f.info.Types[zero].Value; v == nil || constant.Sign(v) != 0 {
+		return
+	}
+	for {
+		call, ok := ast.Unparen(limit).(*ast.CallExpr)
+		if !ok || len(call.Args) != 1 {
+			return
+		}
+		if f.info.Types[call.Fun].IsType() && basicInfo(f.t(call))&(types.IsInteger|types.IsUnsigned) == types.IsInteger {
+			limit = call.Args[0]
+			continue
+		}
+		name, ok := ast.Unparen(call.Fun).(*ast.Ident)
+		if !ok || f.info.Uses[name] != types.Universe.Lookup("len") {
+			return
+		}
+		limit = call.Args[0]
+		break
+	}
+	base, ok := ast.Unparen(limit).(*ast.Ident)
+	if !ok {
+		return
+	}
+	header := f.stableHeader(base, body)
+	if header == nil {
+		return
+	}
+	ast.Inspect(next, func(node ast.Node) bool {
+		switch x := node.(type) {
+		case *ast.FuncLit, *ast.BlockStmt:
+			return false
+		case *ast.IndexExpr:
+			id, a := ast.Unparen(x.X).(*ast.Ident)
+			at, b := ast.Unparen(x.Index).(*ast.Ident)
+			if a && b && f.info.Uses[id] == header && f.info.Uses[at] == index {
+				if f.loopSafe == nil {
+					f.loopSafe = make(map[ast.Expr]bool)
+				}
+				f.loopSafe[x] = true
+			}
+		}
+		return true
+	})
 }
 
 // After a short input returns, the next statement can read the proven
