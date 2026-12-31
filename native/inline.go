@@ -57,6 +57,36 @@ func (f *fn) fixedRotate(expr ast.Expr, param *types.Var) (int, string) {
 	return width, fmt.Sprint(k & int64(width-1))
 }
 
+// Compare a short constant prefix or suffix in place. Keep the call when
+// profiling, and guard suffix subtraction with the source length check.
+func (f *fn) inlineAffix(e *ast.CallExpr, obj *types.Func, name string, args []string) string {
+	if len(e.Args) != 2 || len(args) != 2 || obj.Pkg() == nil || obj.Pkg().Path() != "strings" ||
+		(obj.Name() != "HasPrefix" && obj.Name() != "HasSuffix") || obj.Signature().Recv() != nil {
+		return ""
+	}
+	v := f.info.Types[e.Args[1]].Value
+	if v == nil || v.Kind() != constant.String {
+		return ""
+	}
+	s := constant.StringVal(v)
+	if len(s) == 0 || len(s) > 16 {
+		return ""
+	}
+	x := args[0]
+	if !simple(x) {
+		x = f.tmp(types.Typ[types.String], x)
+	}
+	ptr := x + ".p"
+	if obj.Name() == "HasSuffix" {
+		ptr += fmt.Sprintf(" + (%s.n - %d)", x, len(s))
+	}
+	test := fmt.Sprintf("(%s.n >= %d && !memcmp(%s, %s, %d))", x, len(s), ptr, quote(s), len(s))
+	if f.g.sources != nil {
+		test = fmt.Sprintf("(GO_CPU_ACTIVE ? %s(%s, %s) : %s)", name, x, args[1], test)
+	}
+	return test
+}
+
 // inlineScalar expands short integer and boolean expressions that cannot
 // panic, allocate, call another function or observe any other stack frame.
 // A running CPU profiler still gets the original function and source line.

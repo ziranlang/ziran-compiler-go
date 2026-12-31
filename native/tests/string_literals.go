@@ -1,6 +1,9 @@
 package main
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 type name string
 
@@ -31,6 +34,10 @@ func main() {
 			default:
 				fmt.Println(3)
 			}
+			fmt.Println(strings.HasPrefix(read(s), "a"), strings.HasSuffix(read(s), "aa"),
+				strings.HasPrefix(read(s), special), strings.HasSuffix(read("xx"+s), special),
+				strings.HasPrefix(s, "0123456789abcdef"), strings.HasSuffix(s, "0123456789abcdefg"),
+				strings.HasPrefix(s, ""), strings.HasSuffix(s, read(s)))
 			fmt.Println(calls)
 		}
 	}
