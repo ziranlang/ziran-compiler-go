@@ -50,6 +50,14 @@ func main() {
 			fmt.Println(w.Unix(), w.Nanosecond(), w.Location(), err)
 		}
 	}
+	for width := 1; width <= 9; width++ {
+		for _, digits := range []string{"123456789", "000000000", "012345678"} {
+			for _, zone := range []string{"Z", "-03:30"} {
+				v, err := time.Parse(time.RFC3339Nano, "2000-01-01T00:00:00."+digits[:width]+zone)
+				fmt.Println(v.Nanosecond(), v.Format("2006-01-02T15:04:05.000000000Z07:00"), err)
+			}
+		}
+	}
 	for _, offset := range []int{0, 20700, -7200} {
 		local := time.FixedZone("match", offset)
 		for _, suffix := range []string{"Z", "+00:00", "+05:45", ".1-02:00", ".999999999+05:45"} {

@@ -93,6 +93,9 @@ func (f *fn) appendTimeDigits(sig *types.Signature) {
 	f.line("uint32_t value = (uint32_t)p1;")
 	// Fractional seconds always start with nine digits, even when the
 	// layout subsequently truncates or trims the result.
+	f.line("if (p2 == 9 && !value) {")
+	f.line("memset(out, '0', 9);")
+	f.line("} else {")
 	f.line("if (p2 == 9) {")
 	for i := 8; i >= 4; i-- {
 		f.line("out[%d] = '0' + value %% 10;", i)
@@ -106,6 +109,7 @@ func (f *fn) appendTimeDigits(sig *types.Signature) {
 	f.line("}")
 	f.line("out[0] = '0' + value / 10 %% 10;")
 	f.line("out[1] = '0' + value %% 10;")
+	f.line("}")
 	f.line("p0.n += p2;")
 	f.traceEnd()
 	f.line("return p0;")
@@ -275,7 +279,11 @@ func (f *fn) parseTimestamp(obj *types.Func) {
 		f.line("int ns = 0, i = 19, offset = 0;")
 		f.line("if (s[i] == '.') {")
 		f.line("i++; while (i < p0.n && i < 29 && (uint32_t)(s[i] - '0') < 10) { ns = ns * 10 + (s[i] - '0'); i++; }")
-		f.line("if (ns) { for (int j = i; j < 29; j++) ns *= 10; }")
+		// One to eight parsed digits need right padding to nanoseconds.
+		f.line("if (i > 20 && i < 29) {")
+		f.line("static const int32_t scale[] = {100000000, 10000000, 1000000, 100000, 10000, 1000, 100, 10};")
+		f.line("ns *= scale[i - 21];")
+		f.line("}")
 		f.line("}")
 		f.line("bool numeric = p0.n - i == 6;")
 		f.line("bool valid = p0.n - i == 1 && s[i] == 'Z';")
