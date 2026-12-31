@@ -637,11 +637,13 @@ func (g *gen) emit(made *instance) {
 			f.line("}")
 		}
 	}
-	f.findBoxed(decl.Body)
-	if r := sig.Recv(); r != nil && len(decl.Recv.List[0].Names) > 0 {
-		f.param(f.info.Defs[decl.Recv.List[0].Names[0]], "p_recv")
+	if !f.trimSpace(made.fn, decl) {
+		f.findBoxed(decl.Body)
+		if r := sig.Recv(); r != nil && len(decl.Recv.List[0].Names) > 0 {
+			f.param(f.info.Defs[decl.Recv.List[0].Names[0]], "p_recv")
+		}
+		f.body(decl.Type, decl.Body)
 	}
-	f.body(decl.Type, decl.Body)
 	head := g.head(made, sig)
 	if g.callbacks {
 		// Callers discovered later can still request an argument transfer.
@@ -649,6 +651,50 @@ func (g *gen) emit(made *instance) {
 	} else {
 		fmt.Fprintf(&g.code, "%s {\n%s}\n\n", head, f.text())
 	}
+}
+
+// Fuse TrimSpace's forward and reverse scans. The first retained rune
+// cannot also be trailing whitespace. Use Go's own ASCII table and call
+// unicode.IsSpace directly so changes to unicode.White_Space stay visible.
+func (f *fn) trimSpace(obj *types.Func, decl *ast.FuncDecl) bool {
+	if obj.Name() != "TrimSpace" || obj.Pkg().Path() != "strings" || obj.Signature().Recv() != nil {
+		return false
+	}
+	// If the toolchain changes the internal table, compile its Go body.
+	table, ok := obj.Pkg().Scope().Lookup("asciiSpace").(*types.Var)
+	if !ok || !types.Identical(table.Type(), types.NewArray(types.Typ[types.Uint8], 256)) {
+		return false
+	}
+	u := f.g.p.packages["unicode"]
+	if u == nil || u.types == nil || len(decl.Body.List) == 0 {
+		return false
+	}
+	isSpace, ok := u.types.Scope().Lookup("IsSpace").(*types.Func)
+	if !ok {
+		return false
+	}
+	ascii := f.g.global(table)
+	space := f.g.function(isSpace, nil)
+	f.line("int64_t width = 0;")
+	f.line("while (p0.n) {")
+	f.traceAt(decl.Body.List[0].Pos())
+	f.line("int32_t r = go_decode(p0, 0, &width);")
+	f.line("if (!(r < 128 ? %s.v[r] : %s(r))) break;", ascii, space)
+	f.line("p0.p += width;")
+	f.line("p0.n -= width;")
+	f.line("}")
+	f.line("if (!p0.n) p0.p = 0;")
+	f.line("int64_t first = width;")
+	f.line("while (p0.n > first) {")
+	f.traceAt(decl.Body.List[0].Pos())
+	f.line("int32_t r;")
+	f.line("gort_unicode_utf8_DecodeLastRuneInString(p0, &r, &width);")
+	f.line("if (!(r < 128 ? %s.v[r] : %s(r))) break;", ascii, space)
+	f.line("p0.n -= width;")
+	f.line("}")
+	f.traceEnd()
+	f.line("return p0;")
+	return true
 }
 
 func (f *fn) body(kind *ast.FuncType, body *ast.BlockStmt) {
