@@ -35,11 +35,45 @@ func (f *fn) releaseSlot(name string, t types.Type) {
 	f.out = append(f.out, f.g.clearSlot("&"+name, t))
 }
 
+// A small record of whole words has no padding that a typed zero could
+// leave visible to the conservative stack scanner. Limit the literal size
+// and leave opaque pointer slots and padded records to the byte clear.
+func wordRecord(t types.Type) bool {
+	word := func(t types.Type) bool {
+		switch u := under(t).(type) {
+		case *types.Basic:
+			return isString(t) || sizes.Sizeof(u) == 8
+		case *types.Pointer, *types.Map, *types.Signature, *types.Chan, *types.Slice, *types.Interface:
+			return true
+		}
+		return false
+	}
+	var n int
+	var field func(int) *types.Var
+	switch u := under(t).(type) {
+	case *types.Struct:
+		n, field = u.NumFields(), u.Field
+	case *types.Tuple:
+		n, field = u.Len(), u.At
+	default:
+		return false
+	}
+	if n == 0 || n > 4 {
+		return false
+	}
+	for i := range n {
+		if !word(field(i).Type()) {
+			return false
+		}
+	}
+	return true
+}
+
 func (g *gen) clearSlot(address string, t types.Type) string {
 	// Clear private headers and pointers with a single typed volatile
 	// assignment. Other slots can have padding or an opaque C type.
 	_, slice := under(t).(*types.Slice)
-	if isString(t) || slice || isInterface(t) || (scalar(t) && under(t) != types.Typ[types.UnsafePointer]) {
+	if isString(t) || slice || isInterface(t) || (scalar(t) && under(t) != types.Typ[types.UnsafePointer]) || wordRecord(t) {
 		return fmt.Sprintf("*(%s volatile *)%s = %s;", g.c(t), address, g.zero(t))
 	}
 	return fmt.Sprintf("go_release(%s, sizeof *%s);", address, address)

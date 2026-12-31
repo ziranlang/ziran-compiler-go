@@ -20,3 +20,29 @@ func TestMultiResultLiveness(t *testing.T) {
 		t.Fatalf("unexpected live result slots %v", f.temps)
 	}
 }
+
+func TestWordRecord(t *testing.T) {
+	field := func(name string, typ types.Type) *types.Var {
+		return types.NewField(token.NoPos, nil, name, typ, false)
+	}
+	word := field("n", types.Typ[types.Int64])
+	ptr := field("p", types.NewPointer(types.Typ[types.Byte]))
+	text := field("s", types.Typ[types.String])
+	flag := field("ok", types.Typ[types.Bool])
+	for _, tc := range []struct {
+		typ  types.Type
+		want bool
+	}{
+		{types.NewStruct([]*types.Var{word, ptr, text}, nil), true},
+		{types.NewTuple(text, word, ptr), true},
+		{types.NewStruct([]*types.Var{flag, ptr}, nil), false},
+		{types.NewTuple(ptr, flag), false},
+		{types.NewTuple(word, ptr, text, ptr, text), false},
+		{types.NewTuple(ptr, field("nested", types.NewStruct([]*types.Var{flag, ptr}, nil))), false},
+		{types.Typ[types.UnsafePointer], false},
+	} {
+		if got := wordRecord(tc.typ); got != tc.want {
+			t.Errorf("wordRecord(%v) = %v, want %v", tc.typ, got, tc.want)
+		}
+	}
+}
