@@ -830,9 +830,17 @@ func (f *fn) sliceBounds(low, high, limit, size string, flags int) {
 	}
 }
 
+type stringFields struct {
+	header, data, length string
+}
+
 // slice checks the bounds and returns a header for immediate consumption.
 // The caller decides whether the result needs private storage.
 func (f *fn) slice(e *ast.SliceExpr) string {
+	return f.sliceWithFields(e, nil)
+}
+
+func (f *fn) sliceWithFields(e *ast.SliceExpr, fields *stringFields) string {
 	t := f.t(e.X)
 	low, high, limit := "0", "-1", "-1"
 	base := ""
@@ -873,7 +881,15 @@ func (f *fn) slice(e *ast.SliceExpr) string {
 		if e.Low != nil {
 			data = fmt.Sprintf("(%s == %s ? %s : %s + %s)", low, high, data, data, low)
 		}
-		return fmt.Sprintf("(GoString){%s, %s - %s}", data, high, low)
+		length := high
+		if e.Low != nil {
+			length = "(" + high + " - " + low + ")"
+		}
+		header := fmt.Sprintf("(GoString){%s, %s}", data, length)
+		if fields != nil {
+			*fields = stringFields{"(" + header + ")", data, length}
+		}
+		return header
 	}
 	result := f.t(e)
 	c := f.g.c(result)

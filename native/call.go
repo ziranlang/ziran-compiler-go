@@ -136,12 +136,12 @@ func (f *fn) callWith(e *ast.CallExpr, keep keeper, inner *fn) string {
 			name = c
 		}
 		local := inner == f && sig.Variadic() && !e.Ellipsis.IsValid() && f.g.leaks(object, sig.Params().Len()-1) == stays
-		args := f.args(e, sig, keep, local, object)
+		args, first := f.args(e, sig, keep, local, object)
 		if inner == f {
 			if result := f.inlineAffix(e, object, name, args); result != "" {
 				return result
 			}
-			if result := f.inlineScalar(e, object, name, args); result != "" {
+			if result := f.inlineScalar(first, object, name, args); result != "" {
 				return result
 			}
 			if result := f.inlineWord(e.Lparen, object, sig, name, args); result != "" {
@@ -168,7 +168,7 @@ func (f *fn) callWith(e *ast.CallExpr, keep keeper, inner *fn) string {
 				receiver = keep(t, f.operand(s.X))
 			}
 			mark, held := len(f.out), receiver
-			args := f.args(e, sig, keep, false, nil)
+			args, _ := f.args(e, sig, keep, false, nil)
 			if len(f.out) > mark && (isInterface(t) || pointee(t) != nil) {
 				f.hold2(mark, &held, t)
 			}
@@ -189,7 +189,7 @@ func (f *fn) callWith(e *ast.CallExpr, keep keeper, inner *fn) string {
 			closure, target = f.names[obj], f.fixed[obj]
 		}
 		if target.lit != nil {
-			args := f.args(e, sig, keep, false, nil)
+			args, _ := f.args(e, sig, keep, false, nil)
 			env := "(struct E_" + target.code + " *)" + closure
 			if len(f.with.args) == 0 {
 				if result := f.inlineReturn(f.info, f.sigOf(target.lit), target.lit.Body, target.code, env, args); result != "" {
@@ -204,11 +204,12 @@ func (f *fn) callWith(e *ast.CallExpr, keep keeper, inner *fn) string {
 	// before the call is registered, just as for an explicit method value.
 	closure := keep(sig, f.tmp(sig, f.expr(fun)))
 	inner.line("GO_CHECK(%s);", closure)
-	args := f.args(e, sig, keep, false, nil)
+	args, _ := f.args(e, sig, keep, false, nil)
 	return fmt.Sprintf("%s(%s->code, %s)", f.g.shapeOf(sig).name, closure, strings.Join(append([]string{closure}, args...), ", "))
 }
 
-func (f *fn) args(e *ast.CallExpr, sig *types.Signature, keep keeper, local bool, target *types.Func) []string {
+func (f *fn) args(e *ast.CallExpr, sig *types.Signature, keep keeper, local bool, target *types.Func) ([]string, stringFields) {
+	var first stringFields
 	params := sig.Params()
 	if len(e.Args) == 1 && params.Len() > 0 {
 		if tuple, ok := f.t(e.Args[0]).(*types.Tuple); ok {
@@ -228,7 +229,7 @@ func (f *fn) args(e *ast.CallExpr, sig *types.Signature, keep keeper, local bool
 				}
 				args = append(args, keep(rest, f.packed(rest, values[last:], local)))
 			}
-			return args
+			return args, first
 		}
 	}
 	var args []string
@@ -272,6 +273,10 @@ func (f *fn) args(e *ast.CallExpr, sig *types.Signature, keep keeper, local bool
 			// later argument emits statements, hold snapshots this operand first.
 			if target != nil && isString(t) {
 				if part, ok := ast.Unparen(e.Args[i]).(*ast.SliceExpr); ok && isString(f.t(part.X)) {
+					if i == 0 {
+						f.sliceWithFields(part, &first)
+						return first.header
+					}
 					return "(" + f.slice(part) + ")"
 				}
 			}
@@ -286,7 +291,7 @@ func (f *fn) args(e *ast.CallExpr, sig *types.Signature, keep keeper, local bool
 	for i := range args {
 		args[i] = keep(kind(i), args[i])
 	}
-	return args
+	return args, first
 }
 
 // The data word of an interface can point at immutable static storage for

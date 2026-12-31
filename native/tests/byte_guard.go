@@ -52,6 +52,7 @@ func substring(s string, lo, hi int, i int64) {
 	calls = 0
 	defer func() { fmt.Println(recover(), calls, slow) }()
 	fmt.Println(classify(text(s)[lo:hi], i))
+	fmt.Println(classify(s[:hi], i), classify(s[lo:], i))
 	fmt.Println(classify(s[:hi], func() int64 {
 		s = ""
 		return offset(i)

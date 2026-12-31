@@ -90,7 +90,7 @@ func (f *fn) inlineAffix(e *ast.CallExpr, obj *types.Func, name string, args []s
 // inlineScalar expands short integer and boolean expressions that cannot
 // panic, allocate, call another function or observe any other stack frame.
 // A running CPU profiler still gets the original function and source line.
-func (f *fn) inlineScalar(call *ast.CallExpr, obj *types.Func, name string, args []string) string {
+func (f *fn) inlineScalar(first stringFields, obj *types.Func, name string, args []string) string {
 	sig := obj.Signature()
 	decl := f.g.declared[obj]
 	if decl == nil || decl.Body == nil || builtIn[qualified(obj)] {
@@ -111,14 +111,14 @@ func (f *fn) inlineScalar(call *ast.CallExpr, obj *types.Func, name string, args
 	}
 	info := f.g.home[obj.Pkg()].info
 	if len(decl.Body.List) > 1 {
-		return f.inlineByteGuard(call, info, sig, decl.Body, name, args)
+		return f.inlineByteGuard(first, info, sig, decl.Body, name, args)
 	}
 	return f.inlineReturn(info, sig, decl.Body, name, "", args)
 }
 
 // Inline a byte classifier's first branch when it can return using only the
 // byte it just read. Keep the real frame for bounds failures and slow paths.
-func (f *fn) inlineByteGuard(call *ast.CallExpr, info *types.Info, sig *types.Signature, body *ast.BlockStmt, name string, args []string) string {
+func (f *fn) inlineByteGuard(first stringFields, info *types.Info, sig *types.Signature, body *ast.BlockStmt, name string, args []string) string {
 	if len(args) != 2 || len(body.List) < 3 || !isString(sig.Params().At(0).Type()) ||
 		basicInfo(sig.Params().At(1).Type())&types.IsInteger == 0 || basicInfo(sig.Results().At(0).Type())&(types.IsInteger|types.IsBoolean) == 0 {
 		return ""
@@ -162,15 +162,19 @@ func (f *fn) inlineByteGuard(call *ast.CallExpr, info *types.Info, sig *types.Si
 	if last == nil {
 		return ""
 	}
-	// A directly supplied substring has already evaluated its base and
-	// bounds. Both the fast guard and the original call can read its fields.
-	_, substring := ast.Unparen(call.Args[0]).(*ast.SliceExpr)
+	// A later argument can force a snapshot of the first operand. Only
+	// use the original fields while the checked header is still passed directly.
+	direct := first.header != "" && args[0] == first.header
 	for i, arg := range args {
-		if !simple(arg) && !(i == 0 && substring) {
+		if !simple(arg) && !(i == 0 && direct) {
 			args[i] = f.tmp(sig.Params().At(i).Type(), arg)
 		}
 	}
 	s, i := args[0], args[1]
+	data, length := s+".p", s+".n"
+	if direct {
+		data, length = first.data, first.length
+	}
 	octet := f.next("octet")
 	leaf.names[info.Defs[id]] = octet
 	test, result := leaf.expr(guard.Cond), leaf.expr(last)
@@ -183,8 +187,8 @@ func (f *fn) inlineByteGuard(call *ast.CallExpr, info *types.Info, sig *types.Si
 	// Sequence the load after the bounds check and before the whole guard.
 	// Its first use may be inside a short-circuited operand.
 	f.line("uint8_t %s;", octet)
-	load := fmt.Sprintf("%s = %s.p[%s]", octet, s, i)
-	return fmt.Sprintf("(%s(uint64_t)%s < (uint64_t)%s.n && (%s, %s) ? %s : %s(%s, %s))", f.unprofiled(), i, s, load, test, result, name, s, i)
+	load := fmt.Sprintf("%s = %s[%s]", octet, data, i)
+	return fmt.Sprintf("(%s(uint64_t)%s < (uint64_t)%s && (%s, %s) ? %s : %s(%s, %s))", f.unprofiled(), i, length, load, test, result, name, s, i)
 }
 
 func (f *fn) scalarReturn(list []ast.Stmt, budget *int) ast.Expr {
