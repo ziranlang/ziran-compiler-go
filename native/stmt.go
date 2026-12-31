@@ -1191,6 +1191,18 @@ func (f *fn) closure(name, env string, fields, stores []string, result string, p
 	fmt.Fprintf(&f.g.prototypes, "struct %s;\nstatic %s %s(%s);\n", kind, result, name, strings.Join(append([]string{"struct " + kind + " *env"}, params...), ", "))
 	fmt.Fprintf(&f.g.data, "struct %s {\n  GoFunc head;\n  %s\n};\n", kind, strings.Join(fields, "\n  "))
 	fmt.Fprintf(&f.g.code, "static %s %s(%s) {\n%s}\n\n", result, name, strings.Join(append([]string{"struct " + kind + " *env"}, params...), ", "), body)
+	kinds := make([]string, len(params))
+	for i, p := range params {
+		kinds[i] = strings.TrimSpace(p[:strings.LastIndexByte(p, ' ')])
+	}
+	f.g.add(f.g.shape(result, kinds), name)
+	// An empty environment holds only the immutable function code. A go
+	// statement still needs its private record adjacent to the goroutine.
+	if len(fields) == 0 && len(stores) == 0 && !f.launch && !f.onStack {
+		fmt.Fprintf(&f.g.data, "static struct %s %s_at = {{K_%s}};\n", kind, env, name)
+		f.line("struct %s *%s = &%s_at;", kind, env, env)
+		return
+	}
 	if f.onStack {
 		f.onStack = false
 		f.hoisted = append(f.hoisted, fmt.Sprintf("struct %s %s_at;", kind, env))
@@ -1203,11 +1215,6 @@ func (f *fn) closure(name, env string, fields, stores []string, result string, p
 	}
 	f.temporary(env, types.Typ[types.UnsafePointer])
 	f.line("%s->head.code = K_%s;", env, name)
-	kinds := make([]string, len(params))
-	for i, p := range params {
-		kinds[i] = strings.TrimSpace(p[:strings.LastIndexByte(p, ' ')])
-	}
-	f.g.add(f.g.shape(result, kinds), name)
 	f.out = append(f.out, stores...)
 }
 
