@@ -107,7 +107,8 @@ func (f *fn) expr(e ast.Expr) string {
 		return f.ident(e)
 	case *ast.BasicLit:
 	case *ast.FuncLit:
-		return f.literalFunction(e)
+		value, _ := f.literalFunction(e)
+		return value
 	case *ast.CompositeLit:
 		return f.composite(e, f.t(e))
 	case *ast.SelectorExpr:
@@ -244,7 +245,7 @@ func (f *fn) function(e ast.Expr) string {
 	return value
 }
 
-func (f *fn) literalFunction(e *ast.FuncLit) string {
+func (f *fn) literalFunction(e *ast.FuncLit) (string, string) {
 	sig := f.sigOf(e)
 	name, env := f.next("func"), f.next("env")
 	inner := &fn{g: f.g, info: f.info, with: f.with, sig: f.info.TypeOf(e).(*types.Signature), names: map[types.Object]string{}, boxed: f.boxed}
@@ -263,7 +264,7 @@ func (f *fn) literalFunction(e *ast.FuncLit) string {
 	inner.body(e.Type, e.Body)
 	params, _ := f.g.params(sig)
 	f.closure(name, env, fields, stores, f.g.result(sig), params, inner.text())
-	return "(&" + env + "->head)"
+	return "(&" + env + "->head)", name
 }
 
 func uses(info *types.Info, root ast.Node, object types.Object) bool {

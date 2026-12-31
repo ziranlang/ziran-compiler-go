@@ -139,6 +139,23 @@ func (f *fn) callWith(e *ast.CallExpr, keep keeper, inner *fn) string {
 			return inner.callMethod(e.Pos(), held, t, method, f.chosenTypes(s.Sel, method), args)
 		}
 	}
+	// A fixed closure still needs its captured environment, but the callee
+	// is known and cannot be nil. Keep deferred and concurrent binding below.
+	if inner == f {
+		var closure, target string
+		switch x := fun.(type) {
+		case *ast.FuncLit:
+			closure, target = f.literalFunction(x)
+		case *ast.Ident:
+			obj := f.info.Uses[x]
+			closure, target = f.names[obj], f.fixed[obj]
+		}
+		if target != "" {
+			args := f.args(e, sig, keep, false, nil)
+			env := "(struct E_" + target + " *)" + closure
+			return target + "(" + strings.Join(append([]string{env}, args...), ", ") + ")"
+		}
+	}
 	// A deferred or concurrent method call binds its receiver now. Use
 	// method value lowering to do any required dereferences and nil checks
 	// before the call is registered, just as for an explicit method value.

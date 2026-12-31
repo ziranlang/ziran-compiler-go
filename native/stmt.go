@@ -177,6 +177,26 @@ func (f *fn) conditional(s *ast.IfStmt) {
 	f.line("}")
 }
 
+// Record the code separately from the environment. Each execution of a
+// declaration in a loop can capture different values with the same code.
+func (f *fn) initializer(lhs, rhs ast.Expr) string {
+	lit, literal := ast.Unparen(rhs).(*ast.FuncLit)
+	id, named := lhs.(*ast.Ident)
+	if !literal || !named || f.mutable == nil {
+		return f.expr(rhs)
+	}
+	v, ok := f.info.Defs[id].(*types.Var)
+	if !ok || f.mutable[v] {
+		return f.expr(rhs)
+	}
+	value, target := f.literalFunction(lit)
+	if f.fixed == nil {
+		f.fixed = map[types.Object]string{}
+	}
+	f.fixed[v] = target
+	return value
+}
+
 func (f *fn) declare(v *ast.ValueSpec) {
 	if len(v.Values) == 1 && len(v.Names) > 1 {
 		results := f.t(v.Values[0]).(*types.Tuple)
@@ -191,7 +211,7 @@ func (f *fn) declare(v *ast.ValueSpec) {
 	var values []string
 	for i, name := range v.Names {
 		if i < len(v.Values) {
-			value := f.expr(v.Values[i])
+			value := f.initializer(name, v.Values[i])
 			if object := f.info.Defs[name]; object != nil {
 				value = f.convert(value, f.t(v.Values[i]), subst(object.Type(), f.with))
 				if len(v.Names) > 1 {
@@ -379,7 +399,7 @@ func (f *fn) assign(s *ast.AssignStmt) {
 					return
 				}
 			}
-			value := f.expr(s.Rhs[0])
+			value := f.initializer(s.Lhs[0], s.Rhs[0])
 			f.store(s.Lhs[0], value, f.t(s.Rhs[0]), define)
 			if recv, ok := ast.Unparen(s.Rhs[0]).(*ast.UnaryExpr); ok && recv.Op == token.ARROW {
 				f.dropChannelCopy(value, f.t(s.Rhs[0]))
@@ -404,7 +424,7 @@ func (f *fn) assign(s *ast.AssignStmt) {
 			} else if b, ok := to.(*types.Basic); ok && b.Kind() == types.UntypedNil {
 				continue
 			}
-			values[i] = f.snapshot(to, f.convert(f.expr(e), f.t(e), to))
+			values[i] = f.snapshot(to, f.convert(f.initializer(s.Lhs[i], e), f.t(e), to))
 		}
 		for i, e := range s.Lhs {
 			if values[i] == "" {

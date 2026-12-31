@@ -488,4 +488,10 @@ func (f *fn) findBoxed(root ast.Node) {
 			f.boxed[v] = true
 		}
 	}
+	// A local function value can change through an alias even when the
+	// address itself never escapes. Retain that fact for direct calls.
+	for v := range taken {
+		changed[v] = true
+	}
+	f.mutable = changed
 }
