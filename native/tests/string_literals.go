@@ -16,6 +16,14 @@ func read(s string) string {
 	return s
 }
 
+type item struct{ text string }
+type pair struct{ first, second item }
+
+func fields(s string) pair {
+	calls++
+	return pair{item{s}, item{"a" + s}}
+}
+
 func main() {
 	for _, text := range []string{"", "\x00", "\xff", "aa", "aaa", special, "0123456789abcdef", "0123456789abcdefg"} {
 		for i := -1; i < len(text); i++ {
@@ -24,6 +32,9 @@ func main() {
 				b[i] ^= 1
 			}
 			s := string(b)
+			v := fields(s)
+			fmt.Println(v.first.text == special, "aa" == fields(s).second.text,
+				strings.HasPrefix(v.second.text, "aa"), strings.HasSuffix(fields(s).first.text, "a"))
 			fmt.Println(read(s) == "", "\xff" == read(s), string(b) != "aa", name(s) == special, special != read(s),
 				read(s) == "0123456789abcdef", "0123456789abcdefg" != read(s), s != "" && read(s) == "\x00", any(name(s)) == special)
 			switch name(read(s)) {

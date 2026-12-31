@@ -992,6 +992,17 @@ func (f *fn) concat(e *ast.BinaryExpr) string {
 	return result
 }
 
+// A direct field path can supply both halves of a string header without
+// a temporary when no code runs between the length and data reads.
+func directHeader(value string) bool {
+	for field := range strings.SplitSeq(value, ".") {
+		if field == "" || !simple(field) {
+			return false
+		}
+	}
+	return true
+}
+
 // Compare short string constants without constructing a second header or
 // dispatching on the width at run time. Evaluate the other operand once,
 // and check its length before touching any of its bytes.
@@ -1007,7 +1018,7 @@ func (f *fn) literalEqual(value string, literal ast.Expr) string {
 	if len(s) == 0 {
 		return fmt.Sprintf("((%s).n == 0)", value)
 	}
-	if !simple(value) {
+	if !directHeader(value) {
 		value = f.tmp(types.Typ[types.String], value)
 	}
 	if len(s) == 1 {

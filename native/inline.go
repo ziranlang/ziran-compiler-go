@@ -73,7 +73,7 @@ func (f *fn) inlineAffix(e *ast.CallExpr, obj *types.Func, name string, args []s
 		return ""
 	}
 	x := args[0]
-	if !simple(x) {
+	if !directHeader(x) {
 		x = f.tmp(types.Typ[types.String], x)
 	}
 	ptr := x + ".p"
