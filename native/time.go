@@ -27,3 +27,41 @@ func (f *fn) appendTimeDigits(sig *types.Signature) {
 	f.line("return p0;")
 	f.line("}")
 }
+
+// Recognize numeric layout fields at the start or after one separator.
+// Read the toolchain's field codes so parsing and formatting agree. The
+// original scanner handles zone signs, fraction separators and all other text.
+func (f *fn) timeChunk(obj *types.Func) {
+	sig := obj.Signature()
+	p, r := sig.Params(), sig.Results()
+	if sig.Recv() != nil || p.Len() != 1 || r.Len() != 3 || p.At(0).Type() != types.Typ[types.String] ||
+		r.At(0).Type() != types.Typ[types.String] || r.At(1).Type() != types.Typ[types.Int] || r.At(2).Type() != types.Typ[types.String] {
+		return
+	}
+	scope := obj.Pkg().Scope()
+	codes, ok := scope.Lookup("std0x").(*types.Var)
+	hour, h := scope.Lookup("stdHour").(*types.Const)
+	year, y := scope.Lookup("stdLongYear").(*types.Const)
+	if !ok || !h || !y || !types.Identical(codes.Type(), types.NewArray(types.Typ[types.Int], 6)) {
+		return
+	}
+	f.line("if (%sp0.n >= 2) {", f.unprofiled())
+	f.line("uint8_t first = p0.p[0];")
+	f.line("int64_t start = first == '-' || first == ':' || first == ' ' || first == '/' || first == 'T';")
+	f.line("const uint8_t *field = p0.p + start;")
+	f.line("int64_t code = 0, end = start + 2;")
+	f.line("if (end <= p0.n) {")
+	f.line("if (field[0] == '0' && field[1] >= '1' && field[1] <= '6') {")
+	f.line("code = %s.v[field[1] - '1'];", f.g.global(codes))
+	f.line("} else if (field[0] == '1' && field[1] == '5') {")
+	f.line("code = %s;", hour.Val().ExactString())
+	f.line("} else if (field[0] == '2' && end + 2 <= p0.n && field[1] == '0' && field[2] == '0' && field[3] == '6') {")
+	f.line("code = %s; end += 2;", year.Val().ExactString())
+	f.line("}")
+	f.line("}")
+	f.line("if (code) {")
+	f.traceEnd()
+	f.line("return (%s){(GoString){p0.p, start}, code, (GoString){end == p0.n ? p0.p : p0.p + end, p0.n - end}};", f.g.result(sig))
+	f.line("}")
+	f.line("}")
+}
