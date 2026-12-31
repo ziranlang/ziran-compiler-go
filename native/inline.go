@@ -70,12 +70,8 @@ func (f *fn) inlineScalar(obj *types.Func, name string, args []string) string {
 		len(args) == 0 || len(args) > 3 || len(args) != sig.Params().Len() {
 		return ""
 	}
-	if decl.Doc != nil {
-		for _, c := range decl.Doc.List {
-			if strings.TrimSpace(c.Text) == "//go:noinline" {
-				return ""
-			}
-		}
+	if noInline(decl) {
+		return ""
 	}
 	if width := rotateWidth(obj); width != 0 && len(args) == 2 {
 		for i, arg := range args {
@@ -84,6 +80,17 @@ func (f *fn) inlineScalar(obj *types.Func, name string, args []string) string {
 		return f.profiledScalar(name, "", args, rotate(width, args[0], args[1]))
 	}
 	return f.inlineReturn(f.g.home[obj.Pkg()].info, sig, decl.Body, name, "", args)
+}
+
+func noInline(decl *ast.FuncDecl) bool {
+	if decl.Doc != nil {
+		for _, c := range decl.Doc.List {
+			if strings.TrimSpace(c.Text) == "//go:noinline" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 type fixedLiteral struct {
@@ -156,6 +163,11 @@ func (f *fn) scalarExpr(e ast.Expr, budget *int) bool {
 	switch x := ast.Unparen(e).(type) {
 	case *ast.Ident:
 		return f.names[f.info.Uses[x]] != ""
+	case *ast.SelectorExpr:
+		// A direct field of a value parameter needs no pointer check.
+		id, ok := ast.Unparen(x.X).(*ast.Ident)
+		sel := f.info.Selections[x]
+		return ok && f.names[f.info.Uses[id]] != "" && sel != nil && sel.Kind() == types.FieldVal && len(sel.Index()) == 1 && pointee(sel.Recv()) == nil
 	case *ast.CallExpr:
 		if len(x.Args) != 1 || !f.info.Types[ast.Unparen(x.Fun)].IsType() {
 			return false
@@ -178,4 +190,105 @@ func (f *fn) scalarExpr(e ast.Expr, budget *int) bool {
 		return f.scalarExpr(x.X, budget) && f.scalarExpr(x.Y, budget)
 	}
 	return false
+}
+
+// inlineStruct expands small arithmetic leaves operating on value structs.
+// Only private copies may be updated. Keep the call when sampling so the
+// callee and its individual statements stay visible to the CPU profiler.
+func (f *fn) inlineStruct(pos token.Pos, obj *types.Func, name string, args []string) string {
+	sig := obj.Signature()
+	decl := f.g.declared[obj]
+	if decl == nil || decl.Body == nil || len(decl.Body.List) == 0 || len(decl.Body.List) > 6 || len(args) == 0 || len(args) > 4 || sig.TypeParams().Len() != 0 || sig.RecvTypeParams().Len() != 0 || sig.Results().Len() < 1 || sig.Results().Len() > 2 {
+		return ""
+	}
+	list := decl.Body.List
+	ret, ok := list[len(list)-1].(*ast.ReturnStmt)
+	if !ok || len(ret.Results) != sig.Results().Len() {
+		return ""
+	}
+	var params []*types.Var
+	if sig.Recv() != nil {
+		params = append(params, sig.Recv())
+	}
+	for p := range sig.Params().Variables() {
+		params = append(params, p)
+	}
+	if len(params) != len(args) {
+		return ""
+	}
+	hasStruct := false
+	for _, param := range params {
+		t := param.Type()
+		if _, ok := under(t).(*types.Struct); ok {
+			if !pointerless(t) || sizes.Sizeof(t) > 32 {
+				return ""
+			}
+			hasStruct = true
+		} else if basicInfo(t)&(types.IsInteger|types.IsBoolean) == 0 {
+			return ""
+		}
+	}
+	if !hasStruct || noInline(decl) || builtIn[qualified(obj)] {
+		return ""
+	}
+	leaf := &fn{g: f.g, info: f.g.home[obj.Pkg()].info, names: map[types.Object]string{}}
+	for _, p := range params {
+		leaf.names[p] = p.Name()
+	}
+	budget := 56
+	for _, stmt := range list[:len(list)-1] {
+		a, ok := stmt.(*ast.AssignStmt)
+		if !ok || len(a.Lhs) != 1 || len(a.Rhs) != 1 || !leaf.scalarExpr(a.Rhs[0], &budget) {
+			return ""
+		}
+		if a.Tok == token.DEFINE {
+			id, ok := a.Lhs[0].(*ast.Ident)
+			if !ok || id.Name == "_" || leaf.info.Defs[id] == nil {
+				return ""
+			}
+			leaf.names[leaf.info.Defs[id]] = id.Name
+		} else {
+			op := assignOps[a.Tok]
+			if op == token.ILLEGAL || fails[op] || !leaf.scalarExpr(a.Lhs[0], &budget) {
+				return ""
+			}
+		}
+	}
+	for i, e := range ret.Results {
+		t := sig.Results().At(i).Type()
+		if id, ok := ast.Unparen(e).(*ast.Ident); ok && leaf.names[leaf.info.Uses[id]] != "" && types.Identical(t, leaf.t(e)) {
+			continue
+		}
+		if basicInfo(t)&(types.IsInteger|types.IsBoolean) == 0 || !leaf.scalarExpr(e, &budget) {
+			return ""
+		}
+	}
+	for i, p := range params {
+		leaf.names[p] = leaf.tmp(p.Type(), args[i])
+	}
+	for _, stmt := range list[:len(list)-1] {
+		leaf.assign(stmt.(*ast.AssignStmt))
+	}
+	var values []string
+	for i, e := range ret.Results {
+		values = append(values, leaf.convert(leaf.expr(e), leaf.t(e), sig.Results().At(i).Type()))
+	}
+	value := values[0]
+	if len(values) > 1 {
+		value = "(" + f.g.result(sig) + "){" + strings.Join(values, ", ") + "}"
+	}
+	if f.g.sources == nil {
+		f.out = append(f.out, leaf.out...)
+		return value
+	}
+	f.traceAt(pos)
+	result := f.next("t")
+	f.line("%s %s;", f.g.result(sig), result)
+	f.line("if (GO_CPU_ACTIVE) {")
+	f.line("%s = %s(%s);", result, name, strings.Join(args, ", "))
+	f.line("} else {")
+	f.out = append(f.out, leaf.out...)
+	f.line("%s = %s;", result, value)
+	f.line("}")
+	return result
 }

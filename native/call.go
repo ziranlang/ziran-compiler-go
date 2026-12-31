@@ -119,6 +119,9 @@ func (f *fn) callWith(e *ast.CallExpr, keep keeper, inner *fn) string {
 			if result := f.inlineScalar(object, name, args); result != "" {
 				return result
 			}
+			if result := f.inlineStruct(e.Lparen, object, name, args); result != "" {
+				return result
+			}
 		}
 		if f.g.callbacks && inner == f {
 			name = f.transfer(e, object, name, sig, args)
@@ -336,7 +339,13 @@ func (f *fn) callMethod(pos token.Pos, receiver string, t types.Type, chosen *ty
 		f.line("GO_CHECK(%s);", value)
 		value = "*" + value
 	}
-	return name + "(" + strings.Join(append([]string{value}, args...), ", ") + ")"
+	args = append([]string{value}, args...)
+	if len(with) == 0 && f.info != nil {
+		if result := f.inlineStruct(pos, method, name, args); result != "" {
+			return result
+		}
+	}
+	return name + "(" + strings.Join(args, ", ") + ")"
 }
 
 func (f *fn) manyTypes(e ast.Expr, n int) []types.Type {
