@@ -20,6 +20,15 @@ func must(err error) {
 }
 
 func main() {
+	for _, escape := range []bool{false, true} {
+		var b bytes.Buffer
+		e := json.NewEncoder(&b)
+		e.SetEscapeHTML(escape)
+		for i := 0; i < 256; i++ {
+			must(e.Encode(strings.Repeat("a", i%17) + string([]byte{byte(i)}) + "abc\u2028雪\u2029end"))
+		}
+		fmt.Print(b.String())
+	}
 	stream()
 	formatting()
 	options()

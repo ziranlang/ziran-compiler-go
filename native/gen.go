@@ -66,6 +66,7 @@ type gen struct {
 // A fn emits one C function.
 type fn struct {
 	temps               []heldTemp
+	quoteEscape         *types.Var // ASCII escape table for jsonwire.AppendQuote.
 	lastCall            *ast.CallExpr
 	lastVars            []*types.Var
 	entry, literalCount int
@@ -643,7 +644,13 @@ func (g *gen) emit(made *instance) {
 		}
 	}
 	f.littleEndian(made.fn, decl)
-	if qualified(made.fn) == "hash/crc32.slicingUpdate" {
+	switch qualified(made.fn) {
+	case "encoding/json/internal/jsonwire.AppendQuote":
+		table, ok := made.fn.Pkg().Scope().Lookup("escapeASCII").(*types.Var)
+		if ok && types.Identical(table.Type(), types.NewArray(types.Typ[types.Uint8], 128)) {
+			f.quoteEscape = table
+		}
+	case "hash/crc32.slicingUpdate":
 		f.crcBlocks(sig, decl)
 	}
 	if !f.trimSpace(made.fn, decl) {

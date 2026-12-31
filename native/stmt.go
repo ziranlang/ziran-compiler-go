@@ -720,6 +720,38 @@ func (f *fn) branch(s *ast.BranchStmt) {
 	}
 }
 
+// Skip only runs for which jsonwire's first branch increments the index
+// and continues. The Go body handles escapes, flags and non-ASCII input.
+func (f *fn) quoteRun(s *ast.ForStmt) {
+	if s.Init != nil || s.Post != nil || len(s.Body.List) == 0 {
+		return
+	}
+	branch, ok := s.Body.List[0].(*ast.IfStmt)
+	if !ok {
+		return
+	}
+	init, ok := branch.Init.(*ast.AssignStmt)
+	if !ok || len(init.Rhs) != 1 {
+		return
+	}
+	index, ok := init.Rhs[0].(*ast.IndexExpr)
+	if !ok {
+		return
+	}
+	src, ok := index.X.(*ast.Ident)
+	if !ok || src.Name != "src" || !types.Identical(f.t(src), types.NewSlice(types.Typ[types.Byte])) {
+		return
+	}
+	n, ok := index.Index.(*ast.Ident)
+	if !ok || n.Name != "n" || !types.Identical(f.t(n), types.Typ[types.Int]) {
+		return
+	}
+	data, pos := f.ident(src), f.ident(n)
+	f.traceAt(branch.Pos())
+	f.line("while ((uint64_t)%[1]s < (uint64_t)%[2]s.n && %[2]s.p[%[1]s] < 128 && !%[3]s.v[%[2]s.p[%[1]s]]) ++%[1]s;", pos, data, f.g.global(f.quoteEscape))
+	f.line("if (%s == %s.n) break;", pos, data)
+}
+
 func (f *fn) loop(s *ast.ForStmt, label string) {
 	f.line("{")
 	var own []types.Object
@@ -770,6 +802,9 @@ func (f *fn) loop(s *ast.ForStmt, label string) {
 			f.line("if (!(%s)) break;", condition)
 		}
 		checkpoint()
+		if f.quoteEscape != nil {
+			f.quoteRun(s)
+		}
 		f.repeat(at, s.Body.List)
 	} else {
 		f.line("for (;;) {")
