@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"go/token"
 	"go/types"
+	"regexp"
 	"strings"
 )
 
@@ -76,15 +77,28 @@ func (f *fn) traceStart(symbol, name string, pos token.Pos) {
 	f.line("go_top = &trace;")
 }
 
+// A single generated temporary declaration, with no labels or nested blocks.
+var traceTemporary = regexp.MustCompile(`^\w+ t_[0-9]+ = [^{}:;\n]+;$`)
+
 func (f *fn) traceAt(pos token.Pos) {
 	if f.entry == 0 || !pos.IsValid() {
 		return
 	}
 	pc := f.g.site(f.sourceName, pos, f.entry)
 	line := fmt.Sprintf("trace.pc = %d; go_cpu_poll();", pc)
-	if len(f.out) == 0 || f.out[len(f.out)-1] != line {
-		f.out = append(f.out, line)
+	// Materializing an index or argument does not change the caller's PC.
+	// Stop at control flow, labels and any other trace site so every path
+	// still reaches the correct source line before a call or bounds panic.
+	for i := len(f.out) - 1; i >= 0; i-- {
+		prev := f.out[i]
+		if prev == line {
+			return
+		}
+		if !strings.Contains(prev, " t_") || !traceTemporary.MatchString(prev) {
+			break
+		}
 	}
+	f.out = append(f.out, line)
 }
 
 func (f *fn) traceEnd() {
