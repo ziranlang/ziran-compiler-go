@@ -26,6 +26,19 @@ func classify(s string, i int64) int {
 	return int(b)
 }
 
+type width int64
+
+func digit(s string, i int) width {
+	b := s[i]
+	if b < 128 {
+		if b == '_' || (b >= '0' && b <= '9') {
+			return 1
+		}
+		return 0
+	}
+	return -1
+}
+
 func lower(s string, i uint8) bool {
 	c := s[i]
 	if c >= 'a' {
@@ -85,6 +98,15 @@ func main() {
 		b := []byte{'v', byte(v)}
 		s := string(b)
 		want := v < 48 || v > 57
+		var expected width
+		if v >= 128 {
+			expected = -1
+		} else if v == '_' || !want {
+			expected = 1
+		}
+		if digit(s, 1) != expected || digit(s[1:], 0) != expected {
+			panic(v)
+		}
 		if outside(s, 1) != want || (s[0] != 'v' || s[1] < 48 || s[1+0] > 57) != want || (b[1] < 48 || b[1] > 57) != want {
 			panic(v)
 		}

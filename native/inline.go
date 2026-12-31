@@ -179,7 +179,16 @@ func (f *fn) inlineByteGuard(first stringFields, info *types.Info, sig *types.Si
 	leaf.names[info.Defs[id]] = octet
 	test, result := leaf.expr(guard.Cond), leaf.expr(last)
 	if cond != nil {
-		result = fmt.Sprintf("(%s ? %s : %s)", leaf.expr(cond), leaf.expr(yes), result)
+		predicate := leaf.expr(cond)
+		// Comparisons and logical operators already yield zero or one. Keep
+		// the declared width when the classifier returns that value as an integer.
+		one, zero := info.Types[yes].Value, info.Types[last].Value
+		if one != nil && zero != nil && one.Kind() == constant.Int && zero.Kind() == constant.Int &&
+			constant.Compare(one, token.EQL, constant.MakeInt64(1)) && constant.Sign(zero) == 0 {
+			result = fmt.Sprintf("((%s)(%s))", f.g.c(sig.Results().At(0).Type()), predicate)
+		} else {
+			result = fmt.Sprintf("(%s ? %s : %s)", predicate, leaf.expr(yes), result)
+		}
 	}
 	if len(leaf.out) != 0 {
 		return ""
