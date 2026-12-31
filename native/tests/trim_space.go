@@ -20,6 +20,9 @@ func main() {
 		}
 	}
 	fmt.Println(sum)
+	for _, r := range []rune{-1, 0xffff, 0x10000, 0x10ffff, 0x110000} {
+		fmt.Println(r, unicode.IsSpace(r))
+	}
 	unicode.White_Space = &unicode.RangeTable{
 		R16: []unicode.Range16{{Lo: 0x100, Hi: 0x100, Stride: 1}, {Lo: 0xfffd, Hi: 0xfffd, Stride: 1}},
 		R32: []unicode.Range32{{Lo: 0x10000, Hi: 0x10000, Stride: 1}},
@@ -27,4 +30,10 @@ func main() {
 	for _, s := range []string{"ĀabcĀ", "\xffa\x80", "\u2003abc\u2003", "\U00010000\tX\n\U00010000"} {
 		fmt.Printf("%x\n", trim(s))
 	}
+	fmt.Println(unicode.IsSpace(0x10000))
+	unicode.White_Space.R32 = nil
+	fmt.Println(unicode.IsSpace(0x10000))
+	unicode.White_Space = nil
+	defer func() { fmt.Println(recover() != nil) }()
+	fmt.Println(unicode.IsSpace(0x10000))
 }

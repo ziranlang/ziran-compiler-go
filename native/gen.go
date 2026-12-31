@@ -622,6 +622,9 @@ func (g *gen) emit(made *instance) {
 	if g.sources != nil {
 		f.traceStart(made.name, functionName(made.fn), decl.Pos())
 	}
+	if made.fn.Pkg().Path() == "unicode" && made.fn.Name() == "IsSpace" && sig.Recv() == nil {
+		f.spaceRange(made.fn, decl)
+	}
 	// Avoid constructing a strings.Builder for length-preserving ASCII maps.
 	if made.fn.Pkg().Path() == "strings" && sig.Recv() == nil {
 		switch made.fn.Name() {
@@ -651,6 +654,26 @@ func (g *gen) emit(made *instance) {
 	} else {
 		fmt.Fprintf(&g.code, "%s {\n%s}\n\n", head, f.text())
 	}
+}
+
+// The R16 ranges cannot contain a supplementary rune. Read the live
+// White_Space table because Go programs can replace it or add R32 ranges.
+// Leave nil tables and invalid offsets to the original Go checks.
+func (f *fn) spaceRange(obj *types.Func, decl *ast.FuncDecl) {
+	table, ok := obj.Pkg().Scope().Lookup("White_Space").(*types.Var)
+	if !ok || pointee(table.Type()) == nil || len(decl.Body.List) == 0 {
+		return
+	}
+	layout, ok := under(pointee(table.Type())).(*types.Struct)
+	if !ok || layout.NumFields() != 3 || layout.Field(1).Name() != "R32" || layout.Field(2).Name() != "LatinOffset" {
+		return
+	}
+	name := f.g.global(table)
+	f.line("if (p0 > 65535 && %s && !%s->%s.n && %s->%s >= 0) {", name, name, fieldName(layout, 1), name, fieldName(layout, 2))
+	f.traceAt(decl.Body.List[0].Pos())
+	f.traceEnd()
+	f.line("return false;")
+	f.line("}")
 }
 
 // Fuse TrimSpace's forward and reverse scans. The first retained rune
